@@ -89,6 +89,7 @@ export default function Navbar({
 						</button>
 						<Link href="/" className={directoryActive ? styles.active_nav_button : undefined}>Directory</Link>
 						<Link href="/saved" className={savedActive ? styles.active_nav_button : undefined}>Lists</Link>
+						<Link href="/quiz" className={pathname === "/quiz" ? styles.active_nav_button : undefined}>Quiz</Link>
 					</div>
 					<div className={styles.account_controls}>
 						<button
@@ -132,6 +133,7 @@ export default function Navbar({
 					>
 						Lists
 					</Link>
+					<Link href="/quiz" onClick={() => setMenuOpen(false)}>Quiz</Link>
 					<ProfileButton isAuthenticated={isAuthenticated} showCompactNavLinks />
 				</div>
 			)}

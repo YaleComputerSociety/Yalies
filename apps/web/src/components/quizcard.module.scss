@@ -1,0 +1,25 @@
+.stage.stage {
+	display: flex;
+	justify-content: center;
+	padding: 24px 0;
+	min-width: 0;
+	.card.card {
+		width: 380px;
+		max-width: 100%;
+		zoom: 1.5;
+		cursor: default;
+		&:hover { transform: none; }
+	}
+}
+.pixelText, .pixelPhoto {
+	display: block;
+	border-radius: 4px;
+	background-color: var(--color-border, #d1d9e2);
+	background-image: repeating-conic-gradient(from 90deg, #6783a433 0% 25%, transparent 0% 50%);
+	background-size: 8px 8px;
+}
+.pixelText { width: 110px; max-width: 100%; height: 14px; margin: 2px 0; }
+.pixelPhoto { width: 100%; height: 100%; border-radius: 0; background-size: 18px 18px; }
+@media (max-width: 700px) { .stage.stage .card.card { zoom: 1.15; } }
+@media (max-width: 500px) { .stage.stage .card.card { zoom: 1; width: 100%; } }
+.fieldLabel { font-weight: 500; }
