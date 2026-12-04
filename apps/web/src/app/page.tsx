@@ -65,21 +65,20 @@ export default function HomePage() {
 	const [people, setPeople] = useState<Person[]>(homeCache?.people ?? []);
 	const [birthdayPeople, setBirthdayPeople] = useState<Person[]>(homeCache?.birthdayPeople ?? []);
 	const [hasReachedEnd, setHasReachedEnd] = useState(homeCache?.hasReachedEnd ?? false);
-	const [currentPage, setCurrentPage] = useState(homeCache?.currentPage ?? 0);
+	const nextPageRef = useRef(homeCache?.currentPage ?? 0);
 	const [filters, setFilters] = useState<Record<string, string[]> | null>(homeCache?.filters ?? DEFAULT_FILTERS);
 	const [browseSeed, setBrowseSeed] = useState(homeCache?.browseSeed ?? getRandomBrowseSeed());
 
 	const [searchboxText, setSearchboxText] = useState(homeCache?.query ?? "");
 	const [query, setQuery] = useState(homeCache?.query ?? "");
 	const [searchMode, setSearchMode] = useState<SearchMode>(homeCache?.searchMode ?? "full_name");
-	const [isSearching, setIsSearching] = useState(!homeCache);
+	const [isSearching, setIsSearching] = useState(true);
+	const [returnCount, setReturnCount] = useState(0);
 	const [searchError, setSearchError] = useState<string | null>(null);
 	const [luckyPerson, setLuckyPerson] = useState<Person | null>(null);
 	const [resultsLabel, setResultsLabel] = useState(getResultsLabel(homeCache?.people.length ?? 0));
 	const [isCompact, setIsCompact] = useState<boolean | null>(null);
 	const [compactFiltersOpen, setCompactFiltersOpen] = useState(false);
-	const filterDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const restoredFromCache = useRef(!!homeCache);
 	const activeSearchRequest = useRef<AbortController | null>(null);
 	const searchRequestVersion = useRef(0);
 	const displayedPeople = useMemo(() => {
@@ -101,124 +100,87 @@ export default function HomePage() {
 		return () => window.removeEventListener("resize", updateCompact);
 	}, []);
 
-	useEffect(() => () => activeSearchRequest.current?.abort(), []);
-
-	const getPeople = useCallback(async () => {
-		if(hasReachedEnd) return;
+	const getPeople = useCallback(async (firstPage: number, pageCount = 1) => {
 		if(filters === null) return;
 		activeSearchRequest.current?.abort();
 		const controller = new AbortController();
 		activeSearchRequest.current = controller;
 		const requestVersion = ++searchRequestVersion.current;
-		let response;
-
 		const { queryActual, resolvedSearchMode, filterObject, excludedFilterObject } = parseSearch(query, searchMode, filters);
+		const randomBrowse = !query && !queryActual && filtersAreDefaultBrowse(filters);
 
-		if (currentPage === 0) {
-			setIsSearching(true);
-		}
-		setSearchError(null);
-		const shouldUseRandomBrowseOrder = query.length === 0 && queryActual.length === 0 && filtersAreDefaultBrowse(filters);
-
-		try {
-			response = await fetch(`${API_URL}${API.people}`, {
-				method: "POST",
-				credentials: "include",
-				headers: {
-					"Content-Type": "application/json",
-				},
-				body: JSON.stringify({
-					query: queryActual.length > 0 ? queryActual : null,
-					searchMode: resolvedSearchMode,
-					filters: filterObject,
-					exclude_filters: excludedFilterObject,
-					page: currentPage,
-					page_size: PAGE_SIZE,
-					...(shouldUseRandomBrowseOrder && { random_seed: browseSeed }),
-				}),
-				signal: controller.signal,
-			});
-		} catch(e) {
-			if(e instanceof DOMException && e.name === "AbortError") return;
-			if(requestVersion !== searchRequestVersion.current) return;
-			console.error(e);
-			setSearchError("Failed to connect to the server. Please try again.");
-			setIsSearching(false);
-			return;
-		}
-		if(requestVersion !== searchRequestVersion.current) return;
-		if(!response) {
-			console.error("No response from server");
-			setSearchError("No response from server. Please try again.");
-			setIsSearching(false);
-			return;
-		}
-		if(!response.ok) {
-			if(response.status === 401) {
-				setAuthenticated(false);
-				setUnauthenticated(true);
-				setIsSearching(false);
-				return;
-			}
-			if(response.status === 403) {
-				window.location.href = "/forbidden";
-				return;
-			}
-			console.error("Error fetching people", response.status, response.statusText, await response.text());
-			setSearchError("Something went wrong. Please try again.");
-			setIsSearching(false);
-			return;
-		}
-		setAuthenticated(true);
-		let newPeople: Person[];
-		try {
-			newPeople = await response.json();
-		} catch(e) {
-			if(requestVersion !== searchRequestVersion.current) return;
-			if(e instanceof DOMException && e.name === "AbortError") return;
-			setSearchError("Something went wrong. Please try again.");
-			setIsSearching(false);
-			return;
-		}
-		if(requestVersion !== searchRequestVersion.current) return;
-		if(newPeople.length === 0) {
-			setHasReachedEnd(true);
-			setIsSearching(false);
-			return;
-		}
-		setPeople((prev) => {
-			if(currentPage === 0) return shouldUseRandomBrowseOrder ? spreadYaleMojis(newPeople) : newPeople;
-			const seenNetids = new Set(prev.map(person => person.netid).filter(Boolean));
-			const uniqueNewPeople = newPeople.filter(person => !person.netid || !seenNetids.has(person.netid));
-			return [...prev, ...(shouldUseRandomBrowseOrder ? spreadYaleMojis(uniqueNewPeople) : uniqueNewPeople)];
+		const fetchPage = (page: number) => fetch(`${API_URL}${API.people}`, {
+			method: "POST",
+			credentials: "include",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				query: queryActual || null,
+				searchMode: resolvedSearchMode,
+				filters: filterObject,
+				exclude_filters: excludedFilterObject,
+				page,
+				page_size: PAGE_SIZE,
+				...(randomBrowse && { random_seed: browseSeed }),
+			}),
+			signal: controller.signal,
 		});
-		setCurrentPage((prev) => prev + 1);
-		setIsSearching(false);
 
-		if(newPeople.length === PAGE_SIZE) {
-			fetch(`${API_URL}${API.people}`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					query: queryActual.length > 0 ? queryActual : null,
-					searchMode: resolvedSearchMode,
-					filters: filterObject,
-					exclude_filters: excludedFilterObject,
-					page: currentPage + 1,
-					page_size: PAGE_SIZE,
-					...(shouldUseRandomBrowseOrder && { random_seed: browseSeed }),
-				}),
-			}).catch(() => {});
+		setIsSearching(true);
+		setSearchError(null);
+		try {
+			// Refresh every previously loaded page so returning to a long list keeps its place.
+			const refreshed: Person[] = [];
+			let nextPage = firstPage;
+			let reachedEnd = false;
+			while (nextPage < firstPage + pageCount) {
+				const response = await fetchPage(nextPage);
+				if (requestVersion !== searchRequestVersion.current) return;
+				if (response.status === 401) {
+					setAuthenticated(false);
+					setUnauthenticated(true);
+					return;
+				}
+				if (response.status === 403) {
+					window.location.href = "/forbidden";
+					return;
+				}
+				if (!response.ok) throw new Error(`Directory search failed (${response.status})`);
+				const batch: Person[] = await response.json();
+				if (requestVersion !== searchRequestVersion.current) return;
+				refreshed.push(...(randomBrowse ? spreadYaleMojis(batch) : batch));
+				nextPage++;
+				reachedEnd = batch.length < PAGE_SIZE;
+				if (reachedEnd) break;
+			}
+			setAuthenticated(true);
+			setPeople(previous => {
+				const result = firstPage === 0 ? [] : [...previous];
+				const seen = new Set(result.map(person => person.netid));
+				for (const person of refreshed) {
+					if (person.netid && seen.has(person.netid)) continue;
+					result.push(person);
+					seen.add(person.netid);
+				}
+				return result;
+			});
+			nextPageRef.current = nextPage;
+			setHasReachedEnd(reachedEnd);
+			if (!reachedEnd) fetchPage(nextPage).catch(() => {});
+		} catch (error) {
+			if (controller.signal.aborted || requestVersion !== searchRequestVersion.current) return;
+			console.error(error);
+			setSearchError("Could not load directory results. Please try again.");
+		} finally {
+			if (!controller.signal.aborted && requestVersion === searchRequestVersion.current) setIsSearching(false);
 		}
-	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [hasReachedEnd, filters, query, searchMode, currentPage, browseSeed, setAuthenticated]);
+	}, [filters, query, searchMode, browseSeed, setAuthenticated]);
 
-	const getTodaysBirthdays = async () => {
+	const getTodaysBirthdays = async (signal: AbortSignal) => {
 		let response;
 		try {
 			response = await fetch(`${API_URL}${API.people}`, {
 				method: "POST",
+				signal,
 				credentials: "include",
 				headers: {
 					"Content-Type": "application/json",
@@ -233,6 +195,7 @@ export default function HomePage() {
 				}),
 			});
 		} catch(e) {
+			if (signal.aborted) return;
 			console.error(e);
 			return;
 		}
@@ -252,30 +215,43 @@ export default function HomePage() {
 			console.error("Error fetching people", response.status, response.statusText, await response.text());
 			return;
 		}
-		const newPeople: Person[] = await response?.json();
-		setBirthdayPeople(newPeople);
+		const newPeople: Person[] = await response.json();
+		if (!signal.aborted) setBirthdayPeople(newPeople);
 	};
 
 	useEffect(() => {
-		if (restoredFromCache.current && birthdayPeople.length > 0) return;
-		getTodaysBirthdays();
+		const onReturn = () => {
+			if (document.visibilityState === "visible") setReturnCount(count => count + 1);
+		};
+		const onPageShow = (event: PageTransitionEvent) => {
+			if (event.persisted) onReturn();
+		};
+		document.addEventListener("visibilitychange", onReturn);
+		window.addEventListener("pageshow", onPageShow);
+		return () => {
+			document.removeEventListener("visibilitychange", onReturn);
+			window.removeEventListener("pageshow", onPageShow);
+		};
 	}, []);
 
 	useEffect(() => {
+		const controller = new AbortController();
+		getTodaysBirthdays(controller.signal).catch(error => {
+			if (!controller.signal.aborted) console.error(error);
+		});
+		return () => controller.abort();
+	}, [returnCount]);
 
-		if (restoredFromCache.current) {
-			restoredFromCache.current = false;
-			return;
-		}
-		if (filterDebounceRef.current) clearTimeout(filterDebounceRef.current);
-		filterDebounceRef.current = setTimeout(() => {
-			getPeople();
+	useEffect(() => {
+		setIsSearching(true);
+		const debounce = setTimeout(() => {
+			getPeople(0, Math.max(1, nextPageRef.current));
 		}, 150);
 		return () => {
-			if (filterDebounceRef.current) clearTimeout(filterDebounceRef.current);
+			clearTimeout(debounce);
+			activeSearchRequest.current?.abort();
 		};
-	// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [filters, query, searchMode, browseSeed]);
+	}, [getPeople, returnCount]);
 
 	useEffect(() => {
 		if (filters && !isSearching && (people.length > 0 || hasReachedEnd)) {
@@ -285,12 +261,12 @@ export default function HomePage() {
 				filters,
 				query,
 				searchMode,
-				currentPage,
+				currentPage: nextPageRef.current,
 				hasReachedEnd,
 				browseSeed,
 			});
 		}
-	}, [people, birthdayPeople, filters, query, searchMode, currentPage, hasReachedEnd, browseSeed, isSearching]);
+	}, [people, birthdayPeople, filters, query, searchMode, hasReachedEnd, browseSeed, isSearching]);
 
 	if(isUnauthenticated) {
 		return (
@@ -315,7 +291,7 @@ export default function HomePage() {
 		searchRequestVersion.current++;
 		setPeople([]);
 		setHasReachedEnd(false);
-		setCurrentPage(0);
+		nextPageRef.current = 0;
 		setBrowseSeed(getRandomBrowseSeed());
 		setQuery(searchboxText);
 		sendGAEvent("event", "search", { query: searchboxText });
@@ -329,7 +305,7 @@ export default function HomePage() {
 		searchRequestVersion.current++;
 		setPeople([]);
 		setHasReachedEnd(false);
-		setCurrentPage(0);
+		nextPageRef.current = 0;
 		setSearchError(null);
 		setQuery("");
 		setSearchMode(mode);
@@ -348,7 +324,7 @@ export default function HomePage() {
 		searchRequestVersion.current++;
 		setPeople([]);
 		setHasReachedEnd(false);
-		setCurrentPage(0);
+		nextPageRef.current = 0;
 		setBrowseSeed(getRandomBrowseSeed());
 		setFilters((previous) => ({ ...previous, ...updates }));
 	};
@@ -374,7 +350,7 @@ export default function HomePage() {
 				setQuery("");
 				setPeople([]);
 				setHasReachedEnd(false);
-				setCurrentPage(0);
+				nextPageRef.current = 0;
 				setBrowseSeed(getRandomBrowseSeed());
 			}}
 			onSubmit={onSubmit}
@@ -388,7 +364,7 @@ export default function HomePage() {
 		searchRequestVersion.current++;
 		setPeople([]);
 		setHasReachedEnd(false);
-		setCurrentPage(0);
+		nextPageRef.current = 0;
 		setBrowseSeed(getRandomBrowseSeed());
 		setFilters(DEFAULT_FILTERS);
 		setQuery("");
@@ -494,7 +470,7 @@ export default function HomePage() {
 			{showBirthdays && <BirthdaySection people={birthdayPeople} />}
 			<PeopleGrid
 				people={displayedPeople}
-				loadMoreFunction={getPeople}
+				loadMoreFunction={() => { if (!isSearching && !hasReachedEnd) getPeople(nextPageRef.current); }}
 				hasReachedEnd={hasReachedEnd}
 				isSearching={isSearching}
 				sectionTitle={showBirthdays ? "Some Cool People" : undefined}

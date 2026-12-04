@@ -9,6 +9,7 @@ import PeopleRouter, { invalidateSearchCache } from "../build/helpers/routes/peo
 
 const sql = new Sequelize("postgres://test:test@localhost/test", { logging: false });
 UserProfileModel.initModel(sql);
+PersonModel.initModel(sql);
 const originalKey = process.env.YALEMOJI_API_KEY;
 afterEach(() => {
   mock.restoreAll();
@@ -66,6 +67,7 @@ test("cached searches refresh visibility after opt-out, opt-in and profile delet
   let profiles = [];
   mock.method(UserProfileModel, "findAll", async () => profiles);
   mock.method(ProfileLikeModel, "findAll", async () => []);
+  mock.method(sql, "query", async () => [{ revision: "0" }]);
   const router = new PeopleRouter();
   const req = { body: {}, headers: { authorization: "test" }, netid: "visibility-viewer" };
   const search = async () => {

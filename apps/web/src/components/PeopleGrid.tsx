@@ -13,7 +13,6 @@ import SaveToListButton from "./SaveToListButton";
 import { getSavedEntry, useSavedLists } from "@/hooks/useSavedLists";
 import { formatCardCollegeYear, formatCardMajor } from "@/helpers/cardLabels";
 import MajorIcon from "./MajorIcon";
-import { getMajorIconKind } from "@/helpers/majorIconKind";
 
 function CollegeIcon({ collegeCode }: { collegeCode: string }) {
 	const shield = COLLEGE_SHIELDS[collegeCode];
@@ -103,7 +102,7 @@ export default function PeopleGrid({
 				</div>
 			),
 			person.major && person.major.trim().toLowerCase() !== "undeclared" && (
-				<div key="major" className={`${styles.row} ${styles.major_row}`} data-major-icon={getMajorIconKind(person.major)}>
+				<div key="major" className={styles.row}>
 					<MajorIcon major={person.major} />
 					<span title={person.major}>{formatCardMajor(person.major)}</span>
 				</div>

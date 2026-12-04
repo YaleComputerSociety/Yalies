@@ -135,6 +135,7 @@ test("PostgreSQL enforces sticky choices and counts only the owner's appearances
     DiscoveryProfileModel.initModel(db);
     UserProfileModel.initModel(db);
     await db.query(`CREATE TABLE user_profile (
+      selected_major varchar(255),
       netid VARCHAR(255) PRIMARY KEY, show_yalemoji BOOLEAN NOT NULL DEFAULT TRUE,
       description TEXT, interests TEXT[], linkedin_url VARCHAR(255), instagram_url VARCHAR(255),
       classes TEXT[], updated_at TIMESTAMP

@@ -141,24 +141,6 @@
 						flex-shrink: 0;
 					}
 
-					&.major_row {
-						&[data-major-icon="computer"] { --major-color: var(--major-laptop); }
-						&[data-major-icon="planet"] { --major-color: var(--major-planet); }
-						&[data-major-icon="brain"] { --major-color: var(--major-brain); }
-						&[data-major-icon="dna"] { --major-color: var(--major-dna); }
-						&[data-major-icon="flask"] { --major-color: var(--major-flask); }
-						&[data-major-icon="government"] { --major-color: var(--major-government); }
-						&[data-major-icon="briefcase"] { --major-color: var(--major-briefcase); }
-						&[data-major-icon="calculator"] { --major-color: var(--major-chart); }
-						&[data-major-icon="drafting"] { --major-color: var(--major-drafting); }
-						&[data-major-icon="book"] { --major-color: var(--major-book); }
-
-						&:not([data-major-icon="battery"]) svg {
-							color: var(--major-color, #{shared.$accent-color});
-							opacity: 1;
-						}
-					}
-
 					&.birthday_today {
 						align-self: flex-start;
 						max-width: 100%;

@@ -3,6 +3,7 @@ import PersonModel from "./models/PersonModel.js";
 import SessionModel from "./models/SessionModel.js";
 import APIKeyModel from "./models/APIKeyModel.js";
 import DiscoveryProfileModel from "./models/DiscoveryProfileModel.js";
+import { MAJOR_REVISION_SETUP_SQL } from "./majorRevision.js";
 import { DISCOVERY_SETUP_SQL } from "./discoveryProfile.js";
 import UserProfileModel from "./models/UserProfileModel.js";
 import ProfileLikeModel from "./models/ProfileLikeModel.js";
@@ -55,6 +56,7 @@ export default class DB {
 
 	setupDb = async () => {
 		try {
+			await this.#sql.query(MAJOR_REVISION_SETUP_SQL);
 			await this.#sql.query(NAME_SEARCH_SETUP_SQL);
 			await this.#sql.query(NOTIFICATION_SCHEMA_SQL);
 			await this.#sql.query(`
@@ -91,6 +93,7 @@ export default class DB {
 				ALTER TABLE user_profile
 				ADD COLUMN IF NOT EXISTS description TEXT,
 				ADD COLUMN IF NOT EXISTS interests TEXT[],
+				ADD COLUMN IF NOT EXISTS selected_major VARCHAR(255),
 				ADD COLUMN IF NOT EXISTS show_yalemoji BOOLEAN NOT NULL DEFAULT TRUE;
 			`);
 			await this.#sql.query(`

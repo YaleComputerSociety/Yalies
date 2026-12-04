@@ -1,6 +1,19 @@
 @use "../shared.scss";
 
+.scroll_lock {
+	overflow: hidden;
+	overscroll-behavior: none;
+}
+
 .backdrop {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	max-width: none;
+	max-height: none;
+	color: inherit;
+	&::backdrop { background: transparent; }
+	&:not([open]) { display: none; }
 	position: fixed;
 	top: 0;
 	left: 0;
@@ -28,6 +41,7 @@
 	max-width: 90vw;
 	max-height: 85vh;
 	overflow-y: auto;
+	overscroll-behavior: contain;
 	box-shadow: shared.$shadow-xl;
 	border: 1px solid shared.$border-color;
 	position: relative;
@@ -100,31 +114,6 @@
 	}
 }
 
-.sections {
-	display: flex;
-	flex-direction: column;
-	gap: 20px;
-}
-
-.section {
-	border-top: 1px solid shared.$border-color;
-	padding-top: 16px;
-
-	&:first-child {
-		border-top: none;
-		padding-top: 0;
-	}
-}
-
-.section_label {
-	font-size: 12px;
-	font-weight: 600;
-	color: shared.$accent-color;
-	text-transform: uppercase;
-	letter-spacing: 0.06em;
-	margin: 0 0 10px;
-}
-
 .fields {
 	display: grid;
 	grid-template-columns: 1fr 1fr;
@@ -136,6 +125,7 @@
 }
 
 .field {
+	min-width: 0;
 	display: flex;
 	flex-direction: column;
 	gap: 4px;

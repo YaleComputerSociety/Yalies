@@ -14,7 +14,6 @@ import { COLLEGE_SHIELDS } from "@/consts";
 import { prioritizeYaleMojis } from "@/helpers/yalemojiOrdering";
 import { formatCardCollegeYear, formatCardMajor } from "@/helpers/cardLabels";
 import MajorIcon from "./MajorIcon";
-import { getMajorIconKind } from "@/helpers/majorIconKind";
 
 function CollegeIcon({ collegeCode }: { collegeCode: string }) {
 	const shield = COLLEGE_SHIELDS[collegeCode];
@@ -75,7 +74,7 @@ export default function BirthdaySection({ people }: { people: Person[] }) {
 							</div>
 						),
 						person.major && person.major.trim().toLowerCase() !== "undeclared" && (
-							<div key="major" className={`${gridStyles.row} ${gridStyles.major_row}`} data-major-icon={getMajorIconKind(person.major)}>
+							<div key="major" className={gridStyles.row}>
 								<MajorIcon major={person.major} />
 								<span title={person.major}>{formatCardMajor(person.major)}</span>
 							</div>

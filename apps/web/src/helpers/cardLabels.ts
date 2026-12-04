@@ -36,7 +36,7 @@ export const COLLEGE_SHORT_NAMES: Readonly<Record<string, string>> = Object.free
 });
 
 // Suggested display acronyms, ready to edit. Keys exactly match all 86 entries in
-// apps/pipeline/src/allowedMajors.ts; the coverage test checks for missing majors.
+// packages/shared/majors.ts; the coverage test checks for missing majors.
 // These labels affect cards only. Stored names and filter values stay unchanged.
 export const MAJOR_ABBREVIATIONS: Readonly<Record<string, string>> = Object.freeze({
 	"African American Studies": "Af Am Studies",

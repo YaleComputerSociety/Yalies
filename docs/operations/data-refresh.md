@@ -58,7 +58,7 @@ touches the database.
 
 ### Approved major values
 
-[`src/allowedMajors.ts`](../../apps/pipeline/src/allowedMajors.ts) contains the 86 exact Yale College
+[`packages/shared/majors.ts`](../../packages/shared/majors.ts) contains the 86 exact Yale College
 values reviewed from production on September 23, 2026, including `Undeclared`.
 Both Facebook scrapers retain the existing location checks and field boundaries,
 then accept the selected major only if it matches this list after HTML decoding
@@ -73,9 +73,13 @@ remain allowed. Post-load major validation is scoped to Yale College, leaving
 other schools' values such as `MBA` outside this policy.
 
 This list is intentionally based on observed values, not a complete Yale catalog.
-Review new values before adding them to both `src/allowedMajors.ts` and the inline
+Review new values before adding them to both `packages/shared/majors.ts` and the inline
 copy in `browser/facebook-export.js`; `npm test` checks that the copies match and
 that both parsers retain every allowed value without changing surrounding fields.
+
+During a full roster import, a major saved by the student in Yalies takes precedence over
+the imported value for their NetID. Students without a saved choice receive the imported
+major. The choice is stored on the profile, so it also survives a gap in roster membership.
 
 ### Database preview and apply
 

@@ -2,7 +2,7 @@
 
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faX, faCaretUp, faCaretRight, faArrowLeft, faCheck, faCircleMinus, faCirclePlus } from "@fortawesome/free-solid-svg-icons";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { getFilterPopoverLayout } from "@/helpers/filterPopover";
 import styles from "./dropdown.module.scss";
@@ -11,6 +11,7 @@ export type DropdownOption = {
 	label: string;
 	value: string;
 	chipLabel?: string;
+	icon?: ReactNode;
 };
 
 // Nested choices use the same panel for mouse, touch, and keyboard.
@@ -22,6 +23,7 @@ export type DropdownSubMenu = {
 };
 
 type DropdownProps = {
+	singleSelect?: boolean;
 	label: string;
 	options: DropdownOption[];
 	value: string[];
@@ -58,7 +60,7 @@ function SelectionButton({ option, selected, onClick, grid = false, excluded = f
 			className={`${styles.dropdown_option} ${selected ? styles.option_selected : ""} ${excluded ? styles.option_excluded : ""} ${grid ? styles.day_option : ""}`}
 			aria-label={`${excluded ? "Excluded: " : ""}${option.chipLabel ?? option.label}`} aria-pressed={selected} onClick={onClick}
 		>
-			{!grid && <span className={styles.selection_mark} aria-hidden="true">{selected && <FontAwesomeIcon icon={faCheck} />}</span>}
+			{option.icon ?? (!grid && <span className={styles.selection_mark} aria-hidden="true">{selected && <FontAwesomeIcon icon={faCheck} />}</span>)}
 			{option.label}
 		</button>
 	);
@@ -68,7 +70,7 @@ function SelectionButton({ option, selected, onClick, grid = false, excluded = f
 	</div>;
 }
 
-function DropdownPopup({ label, options, value, onValueChange, subMenus, subValue = [], onSubValueChange,
+function DropdownPopup({ label, singleSelect, options, value, onValueChange, subMenus, subValue = [], onSubValueChange,
 	excludedValue = [], onExcludeToggle, excludedSubValue = [], onSubExcludeToggle, onClearSubMenu, onSubMenuExcludeToggle,
 	anchor, onClose, id,
 }: DropdownProps & { anchor: HTMLButtonElement; onClose: () => void; id: string }) {
@@ -107,9 +109,12 @@ function DropdownPopup({ label, options, value, onValueChange, subMenus, subValu
 			});
 			dialog.dataset.sheet = String(layout.sheet);
 			dialog.dataset.short = String(layout.height < 360);
+			// Anchor the single-select search field at the full list's top as results shrink.
+			const top = singleSelect && layout.above ? layout.top - layout.height : layout.top;
 			Object.assign(dialog.style, {
-				left: `${layout.left}px`, top: `${layout.top}px`, width: `${layout.width}px`,
-				height: "auto", maxHeight: `${layout.height}px`, transform: layout.above ? "translateY(-100%)" : "none",
+				left: `${layout.left}px`, top: `${top}px`, width: `${layout.width}px`,
+				height: "auto", maxHeight: `${layout.height}px`,
+				transform: layout.above && !singleSelect ? "translateY(-100%)" : "none",
 			});
 			if (sheetMode !== layout.sheet) {
 				if (dialog.open) dialog.close();
@@ -144,7 +149,7 @@ function DropdownPopup({ label, options, value, onValueChange, subMenus, subValu
 			dialog.close();
 			if (restoreFocusRef.current) anchor.focus({ preventScroll: true });
 		};
-	}, [anchor]);
+	}, [anchor, singleSelect]);
 
 	useEffect(() => {
 		const dismissOutside = (event: Event) => {
@@ -156,7 +161,7 @@ function DropdownPopup({ label, options, value, onValueChange, subMenus, subValu
 			}
 		};
 		const handleEscape = (event: KeyboardEvent) => {
-			if (event.key !== "Escape" || dialogRef.current?.dataset.sheet === "true") return;
+			if (event.key !== "Escape") return;
 			event.preventDefault();
 			if (openSubMenu) {
 				setOpenSubMenu(null);
@@ -178,6 +183,11 @@ function DropdownPopup({ label, options, value, onValueChange, subMenus, subValu
 		setSearchText("");
 	};
 	const toggleOption = (option: DropdownOption) => {
+		if (singleSelect) {
+			onValueChange([option.value]);
+			onClose();
+			return;
+		}
 		const next = activeValues.includes(option.value)
 			? activeValues.filter(item => item !== option.value) : [...activeValues, option.value];
 		if (activeSubMenu) onSubValueChange?.(next);
@@ -246,7 +256,7 @@ function DropdownPopup({ label, options, value, onValueChange, subMenus, subValu
 					{filteredOptions.length === 0 && <p className={styles.no_options}>No matching options</p>}
 				</div>
 			</div>
-		</dialog>, document.body
+		</dialog>, anchor.closest("dialog") ?? document.body
 	);
 }
 
@@ -270,12 +280,14 @@ export default function Dropdown(props: DropdownProps) {
 	}, [label, options, value, subMenus, subValue, excludedValue, excludedSubValue]);
 
 	return (
-		<div className={styles.dropdown_container}>
+		<div className={styles.dropdown_container} data-single-select={props.singleSelect || undefined}>
 			<div className={`${styles.dropdown_button} ${itemsSelected ? styles.selected : ""} ${allExcluded ? styles.excluded : ""} ${dropdownActive ? styles.active : ""}`}>
 				<button ref={triggerRef} type="button" className={styles.dropdown_toggle} onClick={() => setDropdownActive(open => !open)} aria-label={`${label}: ${textDisplay}`} aria-haspopup="dialog" aria-expanded={dropdownActive} aria-controls={dropdownActive ? id : undefined}>
-					{textDisplay}{!itemsSelected && <FontAwesomeIcon icon={faCaretUp} />}
+					{props.singleSelect && options.find(option => option.value === value[0])?.icon}
+					{props.singleSelect ? <span className={styles.field_value} title={textDisplay}>{textDisplay}</span> : textDisplay}
+					{!itemsSelected && <FontAwesomeIcon icon={faCaretUp} />}
 				</button>
-				{itemsSelected && <button type="button" className={styles.clear_filter} aria-label={`Clear ${label} filter`} onClick={() => {
+				{itemsSelected && <button type="button" className={styles.clear_filter} aria-label={props.singleSelect ? `Clear ${label}` : `Clear ${label} filter`} onClick={() => {
 					if (onClear) onClear();
 					else { onValueChange([]); onSubValueChange?.([]); }
 				}}><FontAwesomeIcon icon={faX} /></button>}

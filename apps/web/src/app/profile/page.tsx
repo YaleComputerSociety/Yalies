@@ -10,11 +10,12 @@ import { useEffect, useRef, useState } from "react";
 import { Person, UserProfile, API } from "yalies-shared";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 
-import { faGraduationCap, faBook, faHouse, faBuilding, faUser, faGear, faTrash, faPen, faCamera, faCloudArrowUp, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faGraduationCap, faHouse, faBuilding, faUser, faGear, faTrash, faPen, faCamera, faCloudArrowUp, faXmark } from "@fortawesome/free-solid-svg-icons";
 
 import { useRouter } from "next/navigation";
 import { getProfile, invalidateProfileCache, type PendingPhotoRequest } from "@/hooks/useProfileCache";
 import { invalidateHomeCache } from "@/hooks/useHomeCache";
+import MajorIcon from "@/components/MajorIcon";
 import ChangeRequestModal from "@/components/ChangeRequestModal";
 import EmailCopyButton from "@/components/EmailCopyButton";
 import DiscoveryCards from "./DiscoveryCards";
@@ -35,7 +36,7 @@ export default function ProfilePage() {
 	const [saveMessage, setSaveMessage] = useState("");
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [deleteStep, setDeleteStep] = useState(0);
-	const [showDataChangeBanner, setShowDataChangeBanner] = useState(false);
+	const [dataChangeMessage, setDataChangeMessage] = useState("");
 	const [showChangeRequestModal, setShowChangeRequestModal] = useState(false);
 	const [selectedPhoto, setSelectedPhoto] = useState<File | null>(null);
 	const [photoPreview, setPhotoPreview] = useState("");
@@ -43,6 +44,7 @@ export default function ProfilePage() {
 	const [photoMessage, setPhotoMessage] = useState("");
 	const [photoRequest, setPhotoRequest] = useState<PendingPhotoRequest | null>(null);
 	const settingsRef = useRef<HTMLDivElement>(null);
+	const settingsButtonRef = useRef<HTMLButtonElement>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
 
 	const applyProfileData = (
@@ -147,6 +149,8 @@ export default function ProfilePage() {
 	}, []);
 
 	const handleRequestDataChange = () => {
+		// The menu item unmounts. Give the dialog a persistent trigger to restore focus to.
+		settingsButtonRef.current?.focus({ preventScroll: true });
 		setSettingsOpen(false);
 		setShowChangeRequestModal(true);
 	};
@@ -165,9 +169,19 @@ export default function ProfilePage() {
 			const text = await response.text();
 			throw new Error(text || `Error ${response.status}`);
 		}
+		const result = await response.json();
+		let message = "Your change request was submitted for review.";
+		if(result.updated_major) {
+			setPerson(current => current && { ...current, major: result.updated_major });
+			invalidateProfileCache();
+			invalidateHomeCache();
+			message = result.requested_changes
+				? "Major updated. Your other changes were submitted for review."
+				: "Major updated.";
+		}
 		setShowChangeRequestModal(false);
-		setShowDataChangeBanner(true);
-		setTimeout(() => setShowDataChangeBanner(false), 3000);
+		setDataChangeMessage(message);
+		setTimeout(() => setDataChangeMessage(""), 3000);
 	};
 
 	const handleDeleteClick = async () => {
@@ -271,8 +285,8 @@ export default function ProfilePage() {
 	return (
 		<>
 			<div id={styles.profile_page} className={logoFont.className}>
-				{showDataChangeBanner && (
-					<div className={styles.banner}>Your change request has been submitted!</div>
+				{dataChangeMessage && (
+					<div className={styles.banner} role="status">{dataChangeMessage}</div>
 				)}
 				{showChangeRequestModal && (
 					<ChangeRequestModal
@@ -288,6 +302,7 @@ export default function ProfilePage() {
 						<div className={styles.person_card}>
 							<div className={styles.settings_container} ref={settingsRef}>
 								<button
+									ref={settingsButtonRef}
 									className={styles.settings_button}
 									aria-label="Profile settings"
 									aria-expanded={settingsOpen}
@@ -384,7 +399,7 @@ export default function ProfilePage() {
 										)}
 										{person?.major && (
 											<div className={styles.info_row}>
-												<FontAwesomeIcon icon={faBook} />
+												<MajorIcon major={person.major} />
 												<span>{person.major}</span>
 											</div>
 										)}
