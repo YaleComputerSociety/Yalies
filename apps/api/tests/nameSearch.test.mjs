@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { Sequelize, QueryTypes, Op } from "sequelize";
 import { findNameSearchIds, buildInitialsSearch, normalizeInitials, NAME_SEARCH_SETUP_SQL, scoreName, scoreNameWord, keyboardDistance } from "../build/helpers/nameSearch.js";
+import UserProfileRouter from "../build/helpers/routes/userProfileRouter.js";
+import DataChangeRequestModel from "../build/helpers/models/DataChangeRequestModel.js";
 import PeopleRouter from "../build/helpers/routes/peopleRouter.js";
+import { MAJOR_REVISION_SETUP_SQL } from "../build/helpers/majorRevision.js";
 import PersonModel from "../build/helpers/models/PersonModel.js";
 import UserProfileModel from "../build/helpers/models/UserProfileModel.js";
 import ProfileLikeModel from "../build/helpers/models/ProfileLikeModel.js";
@@ -70,6 +73,7 @@ before(async () => {
 		(35, 'Álvaro', NULL, 'Zephyr', 'History'),
 		(36, 'Mary Alex', NULL, 'Zebra', 'History')`, { transaction });
 	await sql.query(`CREATE SCHEMA ${schema}`);
+	await routerSql.query(MAJOR_REVISION_SETUP_SQL);
 	for (const Model of [PersonModel, UserProfileModel, ProfileLikeModel, SavedContactModel, SavedListModel, SavedListMemberModel, SavedListDefaultModel]) {
 		Model.initModel(routerSql);
 		await Model.sync();
@@ -232,7 +236,7 @@ test("independent word fallback deduplicates people", async () => {
 	assert.deepEqual(await matches("ben ben", [7, 8]), [7, 8]);
 });
 
-async function people(body, netid = "viewer", apiKey = false) {
+async function people(body, netid = "viewer", apiKey = false, reader = router) {
 	let status = 200;
 	let result;
 	const response = {
@@ -240,7 +244,7 @@ async function people(body, netid = "viewer", apiKey = false) {
 		json(value) { result = value; return this; },
 		send(value) { result = value; return this; },
 	};
-	await router.getPeople({
+	await reader.getPeople({
 		body: { searchMode: "full_name", ...body }, netid,
 		headers: apiKey ? { authorization: "Bearer test" } : {},
 		isAuthenticated: () => true,
@@ -628,4 +632,44 @@ test("deleting lists unsaves only people with no remaining memberships and does 
 	const cleaned = await savedAction(lists.getLists, owner);
 	assert.deepEqual(cleaned.unsaved_netids, ["ben2"]);
 	assert.equal((await savedAction(saved.getSavedContact, owner, { netid: "ben2" })).saved, false);
+});
+
+test("a second worker immediately shows saved majors in directory cards and major filters", async () => {
+	// Separate module instances have independent response caches, as deployed workers do.
+	const { default: Reader } = await import("../build/helpers/routes/peopleRouter.js?other-worker");
+	const { default: Filters } = await import("../build/helpers/routes/filtersRouter.js?other-worker");
+	const reader = new Reader();
+	const filters = new Filters();
+	const writer = new UserProfileRouter();
+	const target = "major1";
+	DataChangeRequestModel.initModel(routerSql);
+	await DataChangeRequestModel.sync();
+	await PersonModel.create({ id: 801, netid: target, first_name: "Test", last_name: "Major", major: "History" });
+
+	const browse = (extra = {}) => people({ filters: { netid: target, ...extra } }, "other-viewer", false, reader);
+	function response() {
+		return { status(code) { this.code = code; return this; }, json(body) { this.body = body; }, send(body) { this.body = body; } };
+	}
+	async function filterMajors() {
+		const res = response();
+		await filters.getFilters({}, res);
+		assert.equal(res.code, 200);
+		return res.body.major;
+	}
+
+	assert.equal((await browse())[0].major, "History");
+	assert.equal((await browse({ major: "History" })).length, 1);
+	assert.equal((await browse({ major: "Astronomy" })).length, 0);
+	assert.ok(!(await filterMajors()).includes("Astronomy"));
+	for (const changes of [{ major: "Astronomy" }, { major: "Chemistry", address_state: "CT" }]) {
+		const res = response();
+		await writer.submitChangeRequest({ netid: target, body: { requested_changes: changes } }, res);
+		assert.equal(res.code, changes.address_state ? 201 : 200);
+		assert.equal((await browse())[0].major, changes.major);
+		assert.equal((await browse({ major: changes.major })).length, 1);
+		assert.equal((await browse({ major: "History" })).length, 0);
+		assert.ok((await filterMajors()).includes(changes.major));
+		const rows = await DataChangeRequestModel.findAll({ where: { requester_netid: target } });
+		assert.deepEqual(rows.map(row => row.requested_changes), changes.address_state ? [{ address_state: "CT" }] : []);
+	}
 });

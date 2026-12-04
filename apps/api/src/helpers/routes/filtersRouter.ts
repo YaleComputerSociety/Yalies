@@ -2,9 +2,10 @@ import express, {Request, Response} from "express";
 import PersonModel from "../models/PersonModel.js";
 import { col, fn } from "sequelize";
 import { DEFAULT_FILTER_FIELDS } from "yalies-shared";
+import { getMajorRevision } from "../majorRevision.js";
 
 const CACHE_TTL_MS = 5 * 60 * 1000; 
-let filtersCache: { data: Record<string, unknown[]>; timestamp: number } | null = null;
+let filtersCache: { data: Record<string, unknown[]>; timestamp: number; majorRevision: string } | null = null;
 
 export default class FiltersRouter {
 	getRouter = () => {
@@ -14,11 +15,11 @@ export default class FiltersRouter {
 	};
 
 	getFilters = async (req: Request, res: Response) => {
-		if (filtersCache && Date.now() - filtersCache.timestamp < CACHE_TTL_MS) {
-			return res.status(200).json(filtersCache.data);
-		}
-
 		try {
+			const majorRevision = await getMajorRevision(PersonModel.sequelize!);
+			if (filtersCache?.majorRevision === majorRevision && Date.now() - filtersCache.timestamp < CACHE_TTL_MS) {
+				return res.status(200).json(filtersCache.data);
+			}
 			const results = await Promise.all(
 				DEFAULT_FILTER_FIELDS.map(async (category) => {
 					const values = await PersonModel.findAll({
@@ -32,7 +33,7 @@ export default class FiltersRouter {
 			for (const [category, values] of results) {
 				filters[category] = values;
 			}
-			filtersCache = { data: filters, timestamp: Date.now() };
+			filtersCache = { data: filters, timestamp: Date.now(), majorRevision };
 			res.status(200).json(filters);
 		} catch (e) {
 			console.error(e);

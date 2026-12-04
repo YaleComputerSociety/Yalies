@@ -17,7 +17,7 @@ function load(path, imports = {}) {
 }
 
 const { MAJOR_ABBREVIATIONS, COLLEGE_SHORT_NAMES, formatCardCollegeYear, formatCardMajor } = load("../src/helpers/cardLabels.ts");
-const { ALLOWED_MAJORS } = load("../../pipeline/src/allowedMajors.ts", { "html-entities": { decode: value => value } });
+const { ALLOWED_MAJORS } = load("../../../packages/shared/majors.ts");
 const { getMajorIconKind } = load("../src/helpers/majorIconKind.ts");
 
 test("every approved major has an editable nonempty card acronym", () => {

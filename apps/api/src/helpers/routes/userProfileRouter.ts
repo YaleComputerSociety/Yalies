@@ -15,7 +15,8 @@ import UserProfileModel from "../models/UserProfileModel.js";
 import PersonModel from "../models/PersonModel.js";
 import DataChangeRequestModel from "../models/DataChangeRequestModel.js";
 import { detectFace, compareFaces, shouldRunFacecheck } from "../facecheck.js";
-import { CHANGE_REQUEST_ALLOWED_FIELDS } from "yalies-shared";
+import { ALLOWED_MAJORS, CHANGE_REQUEST_ALLOWED_FIELDS } from "yalies-shared";
+import { advanceMajorRevision } from "../majorRevision.js";
 import { getYaleMojiAvatar } from "../yalemojiAvatar.js";
 
 const GCS_BUCKET_NAME = "yalies-photos";
@@ -461,7 +462,7 @@ export default class UserProfileRouter {
 			if(value !== null && typeof value !== "string" && typeof value !== "number") {
 				return res.status(400).send(`Field "${key}" must be a string, number, or null`);
 			}
-			if(value !== null && value !== "") {
+			if(value !== null && (typeof value !== "string" || value.trim() !== "")) {
 				filtered[key] = value as string | number;
 			}
 		}
@@ -470,14 +471,39 @@ export default class UserProfileRouter {
 			return res.status(400).send("No fields to change");
 		}
 
+		const { major, ...reviewChanges } = filtered;
+		if(major !== undefined && (typeof major !== "string" || !ALLOWED_MAJORS.includes(major))) {
+			return res.status(400).send("Choose a major from the list.");
+		}
+
 		try {
-			const request = await DataChangeRequestModel.create({
-				requester_netid: req.netid,
-				target_netid: req.netid,
-				status: "pending",
-				requested_changes: filtered,
+			const result = await PersonModel.sequelize!.transaction(async transaction => {
+				if(major !== undefined) {
+					// Wait for any roster replacement before taking the UPDATE's snapshot.
+					await PersonModel.sequelize!.query("LOCK TABLE person IN ROW EXCLUSIVE MODE", { transaction });
+					const [count] = await PersonModel.update({ major }, { where: { netid: req.netid }, transaction });
+					if(!count) return null;
+					await UserProfileModel.upsert({ netid: req.netid, selected_major: major }, {
+						fields: ["netid", "selected_major"], transaction,
+					});
+					await advanceMajorRevision(PersonModel.sequelize!, transaction);
+				}
+
+				const request = Object.keys(reviewChanges).length > 0
+					? await DataChangeRequestModel.create({
+						requester_netid: req.netid,
+						target_netid: req.netid,
+						status: "pending",
+						requested_changes: reviewChanges,
+					}, { transaction })
+					: null;
+				return { request };
 			});
-			return res.status(201).json(request.toJSON());
+			if(!result) return res.status(404).send("Directory record not found.");
+			return res.status(result.request ? 201 : 200).json({
+				...result.request?.toJSON(),
+				...(major !== undefined && { updated_major: major }),
+			});
 		} catch(e) {
 			console.error(e);
 			return res.status(500).send("Error submitting change request");

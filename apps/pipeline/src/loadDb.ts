@@ -205,6 +205,20 @@ export async function loadToDatabase(
 		let backupTable: string | undefined;
 
 		try {
+			// Serialize replacement with directory writes; ordinary reads can continue.
+			await sequelize.query("LOCK TABLE person IN SHARE ROW EXCLUSIVE MODE", { transaction });
+			// Older databases may have no profile table or no recorded major choices yet.
+			const [schema] = await sequelize.query<{ available: boolean }>(
+				`SELECT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('user_profile')
+				 AND attname = 'selected_major' AND NOT attisdropped) AS available`,
+				{ type: QueryTypes.SELECT, transaction },
+			);
+			const choices = schema.available ? await sequelize.query<{ netid: string; selected_major: string }>(
+				"SELECT netid, selected_major FROM user_profile WHERE selected_major IS NOT NULL",
+				{ type: QueryTypes.SELECT, transaction },
+			) : [];
+			const selectedMajors = new Map(choices.map(choice => [choice.netid, choice.selected_major]));
+
 			// Step 1: preserve the exact replaced roster in Postgres. The backup is
 			// committed atomically with the replacement and remains available if a
 			// post-load validation reveals a problem.
@@ -231,6 +245,7 @@ export async function loadToDatabase(
 
 			for (const student of students) {
 				const row = buildDbRow(student);
+				if (row.netid) row.major = selectedMajors.get(row.netid) ?? row.major;
 
 				// Generate stable ID for students without UPI
 				if (!row.id) {

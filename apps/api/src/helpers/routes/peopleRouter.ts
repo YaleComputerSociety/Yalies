@@ -14,11 +14,13 @@ import { buildExcludedFiltersWhere, buildLocationIncludesWhere, parseExcludedFil
 
 import { withYaleMojiAvatars } from "../yalemojiAvatar.js";
 
+import { getMajorRevision } from "../majorRevision.js";
+
 const SEARCH_CACHE_MAX = 150;
 const SEARCH_CACHE_TTL_MS = 60 * 1000; 
 const RANDOM_ORDER_MODULUS = 2147483647;
 const RANDOM_ORDER_MULTIPLIER = 2654435761;
-const searchCache = new Map<string, { data: Person[]; timestamp: number }>();
+const searchCache = new Map<string, { data: Person[]; timestamp: number; majorRevision: string }>();
 
 function getCacheKey(netid: string | undefined, query: string, filters: Record<string, unknown>, excludedFilters: ExcludedFilters, page: number, pageSize: number, randomSeed: number | null, savedOwnerNetid: string | undefined): string {
 	// netid is part of the key because the cached payload embeds per-user state
@@ -304,8 +306,15 @@ export default class PeopleRouter {
 		// Private saves are available only to the login session, not directory API keys.
 		const savedOwnerNetid = !req.headers.authorization && req.isAuthenticated() ? req.netid : undefined;
 		const cacheKey = getCacheKey(req.netid, `${searchMode}:${query}`, filtersRaw, excludedFilters, page, pageSize, randomSeed, savedOwnerNetid);
+		let majorRevision: string;
+		try {
+			majorRevision = await getMajorRevision(PersonModel.sequelize!);
+		} catch (error) {
+			console.error("Error checking directory revision", error);
+			return res.status(500).send("Error fetching people");
+		}
 		const cached = searchCache.get(cacheKey);
-		if (cached && Date.now() - cached.timestamp < SEARCH_CACHE_TTL_MS) {
+		if (cached && cached.majorRevision === majorRevision && Date.now() - cached.timestamp < SEARCH_CACHE_TTL_MS) {
 			// Profile preferences must stay fresh across every viewer's cached searches.
 			const netids = cached.data.flatMap(person => person.netid ? [person.netid] : []);
 			const profiles = netids.length
@@ -532,7 +541,7 @@ export default class PeopleRouter {
 			}
 		}
 
-		searchCache.set(cacheKey, { data: json, timestamp: Date.now() });
+		searchCache.set(cacheKey, { data: json, timestamp: Date.now(), majorRevision });
 		pruneCache();
 
 		res.status(200).json(await withYaleMojiAvatars(json));
