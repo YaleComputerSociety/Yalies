@@ -265,6 +265,7 @@ export default function ProfileButton({
 								<div className={styles.compact_nav_items}>
 									<DropdownItem href="/" icon={faAddressBook}>Directory</DropdownItem>
 									<DropdownItem href="/saved" icon={faBookmark}>Lists</DropdownItem>
+									<DropdownItem href="/quiz" icon={faBookmark}>Quiz</DropdownItem>
 								</div>
 							)}
 							<DropdownItem href="/profile" icon={faUser}>Profile</DropdownItem>

@@ -19,7 +19,7 @@ type Session = {
 };
 const SessionContext = createContext<Session | null>(null);
 
-const NAVBAR_ROUTES = new Set(["/", "/saved", "/profile", "/about", "/faq", "/api", "/forbidden"]);
+const NAVBAR_ROUTES = new Set(["/", "/quiz", "/saved", "/profile", "/about", "/faq", "/api", "/forbidden"]);
 
 export function useSession() {
 	const session = useContext(SessionContext);
