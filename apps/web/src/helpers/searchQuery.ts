@@ -53,3 +53,30 @@ export function parseSearch(query: string, searchMode: SearchMode, filters: Reco
 	}
 	return { queryActual, resolvedSearchMode, filterObject, excludedFilterObject };
 }
+
+// Quiz setup accepts filter-only searches, including a college as the first token.
+export function parseQuizSearch(query: string, searchMode: SearchMode, filters: Record<string, string[]>) {
+	const selected = { ...filters };
+	const remaining: string[] = [];
+	for(const word of query.trim().split(/\s+/)) {
+		const college = COLLEGE_EXPAND[word.toUpperCase()];
+		const year = /^(?:['’]?\d{2}|20\d{2})$/.test(word);
+		if(college) { selected.college = [college]; selected.exclude_college = []; }
+		else if(year) { selected.year = [word.length === 4 ? word : `20${word.slice(-2)}`]; selected.exclude_year = []; }
+		else remaining.push(word);
+	}
+	return { ...parseSearch(remaining.join(" "), searchMode, selected), selected };
+}
+
+export function applyQuizSearch(query: string, searchMode: SearchMode, filters: Record<string, string[]>, previousTypedFields: string[] = []) {
+	const base = { ...filters };
+	for(const field of previousTypedFields) delete base[field];
+	const parsed = parseQuizSearch(query, searchMode, base);
+	const typed = parseQuizSearch(query, searchMode, {}).filterObject;
+	return {
+		filters: { ...parsed.selected, ...parsed.filterObject },
+		query: parsed.queryActual,
+		searchMode: parsed.resolvedSearchMode,
+		typedFields: Object.keys(typed),
+	};
+}

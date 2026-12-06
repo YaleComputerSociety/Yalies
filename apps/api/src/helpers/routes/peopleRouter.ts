@@ -1,3 +1,4 @@
+import { asyncRoute } from "../loadControl.js";
 import express, {Request, Response} from "express";
 import PersonModel, { PERSON_ALLOWED_FILTER_FIELDS } from "../models/PersonModel.js";
 import { NETID_REGEX, type Person } from "yalies-shared";
@@ -187,8 +188,8 @@ function pruneCache() {
 export default class PeopleRouter {
 	getRouter = () => {
 		const router = express.Router();
-		router.post("/", CAS.requireAuthentication, this.getPeople);
-		router.get("/suggest", CAS.requireAuthentication, this.getSuggestions);
+		router.post("/", CAS.requireAuthentication, asyncRoute(this.getPeople));
+		router.get("/suggest", CAS.requireAuthentication, asyncRoute(this.getSuggestions));
 		return router;
 	};
 
@@ -292,12 +293,13 @@ export default class PeopleRouter {
 			res.status(400).send(error instanceof Error ? error.message : "Invalid excluded filters");
 			return;
 		}
-		const page = req.body.page || 0;
-		const pageSize = req.body.page_size || 100;
+		const page = req.body.page ?? 0;
+		const pageSize = req.body.page_size ?? 100;
 		const randomSeed = getRandomSeed(req.body.random_seed);
 
-		if(pageSize > 100 || pageSize < 1) {
-			res.status(400).send("Page size must be between 1 and 100");
+		if(!Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(page * pageSize)
+			|| !Number.isSafeInteger(pageSize) || pageSize > 100 || pageSize < 1) {
+			res.status(400).send("Page must be a nonnegative integer and page size an integer between 1 and 100");
 			return;
 		}
 

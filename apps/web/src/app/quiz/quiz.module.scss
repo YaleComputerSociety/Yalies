@@ -1,0 +1,67 @@
+.page {
+	max-width: 860px; margin: 36px auto 80px; padding: 0 20px;
+	header { margin-bottom: 24px; }
+	h1 { font-size: 2.5rem; margin-top: 8px; }
+	h1:focus { outline: none; }
+	.control { font: inherit; color: inherit; border: 1px solid #8796a666; border-radius: 10px; padding: 12px 16px; background: var(--color-background, #fff); }
+	.control { cursor: pointer; }
+	.control:disabled { cursor: default; opacity: .65; }
+	.control:focus-visible { outline: 3px solid #5797d4; outline-offset: 3px; }
+	label { display: flex; flex-direction: column; gap: 8px; font-weight: 600; }
+	fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 22px; min-width: 0; }
+	select.control, input.control { width: 100%; box-sizing: border-box; }
+	form { display: grid; gap: 16px; }
+	progress { width: 100%; accent-color: #2868a6; }
+	.primary { background: #164b7c; color: white; border-color: #164b7c; }
+	.correct { border: 2px solid #25824d; background: #25824d22; }
+	.incorrect { border: 2px solid #c94c4c; background: #c94c4c22; }
+	li { margin: 12px 0; }
+}
+.eyebrow { letter-spacing: .14em; font-size: .75rem; font-weight: 700; }
+.panel { border: 1px solid #8796a644; border-radius: 20px; padding: 28px; display: grid; gap: 24px; box-shadow: 0 4px 24px #00000008; }
+.settings { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+.progress { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.choices { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.feedback { display: grid; gap: 14px; }
+@media (max-width: 600px) { .settings, .choices { grid-template-columns: 1fr; } .panel { padding: 18px; } .progress { align-items: flex-start; } }
+
+.sourceModes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px;
+	button[aria-pressed="true"] { background: #164b7c; color: white; border-color: #164b7c; }
+}
+.directorySearch { display: grid; gap: 16px; min-width: 0;
+	> div:last-child { height: auto; min-width: 0; }
+}
+.searchRow { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.searchInput.searchInput { flex: 1; min-width: 0; margin: 0;
+	input { width: 100%; max-width: none; box-sizing: border-box; }
+}
+.searchHint { font-size: .85rem; color: var(--color-secondary); }
+@media (max-width: 400px) { .searchRow { flex-wrap: wrap; } .searchInput.searchInput { flex-basis: 100%; } }
+
+.page .endQuiz { border: 2px solid #b94b4b; color: #b94b4b; font-weight: 700; white-space: nowrap; }
+.page .fieldPicker { gap: 12px;
+	legend { font-weight: 600; margin-bottom: 12px; }
+}
+.fieldOptions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.page .fieldOption {
+	flex-direction: row; align-items: center; gap: 10px; font-weight: 400;
+	padding: 10px 12px; border: 1px solid #8796a644; border-radius: 8px; cursor: pointer;
+	input { flex-shrink: 0; width: 16px; height: 16px; accent-color: #2868a6; }
+	&:has(input:checked) { background: #2868a612; border-color: #2868a677; }
+}
+@media (max-width: 600px) { .fieldOptions { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 380px) { .fieldOptions { grid-template-columns: 1fr; } }
+.page .fieldOption {
+	display: flex; align-items: center; text-align: left; gap: 10px;
+	small { display: block; margin-top: 3px; font-size: .72rem; }
+	&[data-state="given"] { border-color: #337dbb; background: #337dbb20; color: var(--color-foreground); }
+	&[data-state="quizzed"] { border-color: #c44a54; background: #c44a5420; color: var(--color-foreground); }
+	&[data-state="given"] > span:first-child { color: #337dbb; }
+	&[data-state="quizzed"] > span:first-child { color: #c44a54; }
+}
+.stateLegend { display: flex; flex-wrap: wrap; gap: 10px; font-size: .85rem;
+	span { padding: 6px 10px; border-radius: 6px; border: 1px solid #8796a644; }
+	[data-state="given"] { border-color: #337dbb; background: #337dbb20; }
+	[data-state="quizzed"] { border-color: #c44a54; background: #c44a5420; }
+}
+.answerPhoto { display: block; width: 100%; max-width: 150px; height: 170px; object-fit: cover; border-radius: 8px; margin: auto; }

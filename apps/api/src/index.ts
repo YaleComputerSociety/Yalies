@@ -14,4 +14,10 @@ if(process.env.NODE_ENV === "development") console.log("******\nRunning in devel
 
 new CAS();
 const db = new DB();
-new WebServer(db);
+try {
+	await db.initializeDb();
+	new WebServer(db);
+} catch {
+	await db.getSql().close();
+	process.exitCode = 1;
+}

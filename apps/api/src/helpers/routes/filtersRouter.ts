@@ -3,8 +3,20 @@ import PersonModel from "../models/PersonModel.js";
 import { col, fn } from "sequelize";
 import { DEFAULT_FILTER_FIELDS } from "yalies-shared";
 
-const CACHE_TTL_MS = 5 * 60 * 1000; 
-let filtersCache: { data: Record<string, unknown[]>; timestamp: number } | null = null;
+import { singleFlightCache } from "../loadControl.js";
+
+const loadFilters = singleFlightCache(async () => {
+	const filters: Record<string, unknown[]> = {};
+	// One query at a time leaves pool capacity for authenticated searches.
+	for(const category of DEFAULT_FILTER_FIELDS) {
+		const values = await PersonModel.findAll({
+			attributes: [[fn("DISTINCT", col(category)), category]],
+			order: [[category, "ASC"]],
+		});
+		filters[category] = values.map(v => v.get(category)).filter(v => v !== null);
+	}
+	return filters;
+}, 5 * 60 * 1000);
 
 export default class FiltersRouter {
 	getRouter = () => {
@@ -14,28 +26,11 @@ export default class FiltersRouter {
 	};
 
 	getFilters = async (req: Request, res: Response) => {
-		if (filtersCache && Date.now() - filtersCache.timestamp < CACHE_TTL_MS) {
-			return res.status(200).json(filtersCache.data);
-		}
-
 		try {
-			const results = await Promise.all(
-				DEFAULT_FILTER_FIELDS.map(async (category) => {
-					const values = await PersonModel.findAll({
-						attributes: [[fn("DISTINCT", col(category)), category]],
-						order: [[category, "ASC"]],
-					});
-					return [category, values.map(v => v.get(category)).filter(v => v !== null)] as const;
-				})
-			);
-			const filters: Record<string, unknown[]> = {};
-			for (const [category, values] of results) {
-				filters[category] = values;
-			}
-			filtersCache = { data: filters, timestamp: Date.now() };
-			res.status(200).json(filters);
+			res.status(200).json(await loadFilters());
 		} catch (e) {
 			console.error(e);
+			res.set("Cache-Control", "no-store");
 			res.status(500).send("Error fetching filters");
 		}
 	};
