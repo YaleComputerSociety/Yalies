@@ -1,3 +1,4 @@
+import { limitConcurrentRequests, positiveIntegerEnv } from "./loadControl.js";
 import express, { Express } from "express";
 import compression from "compression";
 import { notificationRouter } from "./routes/notificationRouter.js";
@@ -44,6 +45,8 @@ export default class WebServer {
 		this.#app.use(compression());
 		const legacyCors = cors({ credentials: true, origin: true });
 		this.#app.use((req, res, next) => isOidcPath(req.path) ? next() : legacyCors(req, res, next));
+		this.#app.get(API_ROUTES.ping, (_req, res) => res.status(200).send("pong"));
+		this.#app.use(limitConcurrentRequests(positiveIntegerEnv("MAX_IN_FLIGHT_REQUESTS", 20)));
 		const json = express.json();
 		const form = express.urlencoded({ extended: true });
 		this.#app.use((req, res, next) => isOidcProtocolPath(req.path) ? next() : json(req, res, next));
