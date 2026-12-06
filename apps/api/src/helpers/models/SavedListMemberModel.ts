@@ -1,4 +1,4 @@
-import { DataTypes, Model, Op, QueryTypes, Sequelize } from "sequelize";
+import { DataTypes, Model, Op, QueryTypes, Sequelize, type Transaction } from "sequelize";
 import { SEQUELIZE_DEFINITION_OPTIONS } from "../db.js";
 
 export default class SavedListMemberModel extends Model {
@@ -20,12 +20,13 @@ export default class SavedListMemberModel extends Model {
 		});
 	}
 
-	static async getListIds(ownerNetid: string, savedNetids: string[]): Promise<Map<string, number[]>> {
+	static async getListIds(ownerNetid: string, savedNetids: string[], transaction?: Transaction): Promise<Map<string, number[]>> {
 		const listIds = new Map<string, number[]>();
 		if(savedNetids.length === 0) return listIds;
 		const rows = await SavedListMemberModel.findAll({
 			where: { owner_netid: ownerNetid, saved_netid: { [Op.in]: savedNetids } },
 			order: [["list_id", "ASC"]],
+			transaction,
 		});
 		for(const row of rows) {
 			listIds.set(row.saved_netid, [...listIds.get(row.saved_netid) ?? [], row.list_id]);

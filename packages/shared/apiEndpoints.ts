@@ -8,6 +8,7 @@ export const API = {
 	logout: `${API_PREFIX}/login/logout`,
 
 	people: `${API_PREFIX}/people`,
+	peopleListMatches: `${API_PREFIX}/people/list-matches`,
 	peopleSuggest: `${API_PREFIX}/people/suggest`,
 
 	filters: `${API_PREFIX}/filters`,
@@ -28,6 +29,7 @@ export const API = {
 	savedMe: `${API_PREFIX}/saved/me`,
 	savedFor: (netid: string) => `${API_PREFIX}/saved/${netid}`,
 	savedLists: `${API_PREFIX}/saved-lists`,
+	savedListBulkAdd: `${API_PREFIX}/saved-lists/bulk-add`,
 	savedList: (id: number) => `${API_PREFIX}/saved-lists/${id}`,
 	savedListDuplicate: (id: number) => `${API_PREFIX}/saved-lists/${id}/duplicate`,
 	savedListImport: (id: number) => `${API_PREFIX}/saved-lists/${id}/import`,

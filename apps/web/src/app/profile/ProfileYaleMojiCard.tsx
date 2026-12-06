@@ -7,6 +7,7 @@ import { subscribeYaleMoji } from "@/hooks/yalemojiCache";
 import { invalidateProfileCache } from "@/hooks/useProfileCache";
 import { invalidateHomeCache } from "@/hooks/useHomeCache";
 import YaleMojiLink from "@/components/YaleMojiLink";
+import YaleMojiBackground from "@/components/YaleMojiBackground";
 import styles from "./profile.module.scss";
 
 export default function ProfileYaleMojiCard({ profile, onSaved }: { profile: UserProfile | null; onSaved: (profile: UserProfile) => void }) {
@@ -42,10 +43,10 @@ export default function ProfileYaleMojiCard({ profile, onSaved }: { profile: Use
 	return <section className={styles.yalemoji_section} aria-labelledby="yalemoji-heading">
 		<h2 id="yalemoji-heading">Your Yalemoji</h2>
 		<div className={styles.yalemoji_card}>
-			<YaleMojiLink className={styles.yalemoji_preview} href={`https://yalemoji.com/${avatar ? "editor" : "create"}?ref=yalies`} target="_blank" rel="noopener noreferrer"
-				style={avatar ? { backgroundImage: `url(${JSON.stringify(avatar.background_url)})` } : undefined}>
+			<YaleMojiLink className={styles.yalemoji_preview} href={`https://yalemoji.com/${avatar ? "editor" : "create"}?ref=yalies`} target="_blank" rel="noopener noreferrer">
+				{avatar && <YaleMojiBackground url={avatar.background_url} />}
 				<img src={!imageFailed && avatar?.png_url || "https://www.yalemoji.com/assets/default-avatar.png?v=3"} alt="Your Yalemoji" onError={() => setImageFailed(true)} />
-				<span>{avatar ? "Edit your Yalemoji ↗" : "Make your Yalemoji ↗"}</span>
+				<span className={styles.yalemoji_preview_label}>{avatar ? "Edit your Yalemoji ↗" : "Make your Yalemoji ↗"}</span>
 			</YaleMojiLink>
 			<label className={styles.yalemoji_toggle}>
 				<span>Show my Yalemoji on my Yalies card</span>

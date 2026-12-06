@@ -205,7 +205,7 @@ test("the banner starts hidden even with cached absence and opens only after con
 	const env = setup({ cached: null });
 	env.respond({ netid: "abc123", yalemoji: null });
 	let visible;
-	env.api.subscribeYaleMojiBanner("abc123", value => { visible = value; });
+	env.api.subscribeYaleMojiMissing("abc123", value => { visible = value; });
 	assert.equal(visible, false);
 	await env.tick();
 	assert.equal(visible, true);
@@ -221,7 +221,7 @@ test("failures, incomplete results and another user's results cannot open the ba
 		if(scenario === "malformed") env.respond({ netid: "abc123", yalemoji: false });
 		if(scenario === "other-user") env.respond({ netid: "other123", yalemoji: null });
 		let visible;
-		env.api.subscribeYaleMojiBanner("abc123", value => { visible = value; });
+		env.api.subscribeYaleMojiMissing("abc123", value => { visible = value; });
 		await env.tick();
 		assert.equal(visible, false, scenario);
 		await env.tick(600000);
@@ -233,7 +233,7 @@ test("a visit hides the banner until a new API response confirms no avatar", asy
 	const env = setup();
 	env.respond({ netid: "abc123", yalemoji: null });
 	let visible;
-	const unsubscribe = env.api.subscribeYaleMojiBanner("abc123", value => { visible = value; });
+	const unsubscribe = env.api.subscribeYaleMojiMissing("abc123", value => { visible = value; });
 	await env.tick();
 	assert.equal(visible, true);
 	env.api.markYaleMojiVisit();
@@ -243,7 +243,7 @@ test("a visit hides the banner until a new API response confirms no avatar", asy
 	assert.equal(env.calls.length, 1);
 	// Navigation cannot reuse the previous missing-avatar result.
 	unsubscribe();
-	env.api.subscribeYaleMojiBanner("abc123", value => { visible = value; });
+	env.api.subscribeYaleMojiMissing("abc123", value => { visible = value; });
 	assert.equal(visible, false);
 	env.window.emit("focus");
 	assert.equal(visible, false);
@@ -256,7 +256,7 @@ test("a failed lookup after a visit keeps the banner hidden", async () => {
 	const env = setup();
 	env.respond({ netid: "abc123", yalemoji: null });
 	let visible;
-	env.api.subscribeYaleMojiBanner("abc123", value => { visible = value; });
+	env.api.subscribeYaleMojiMissing("abc123", value => { visible = value; });
 	await env.tick();
 	env.api.markYaleMojiVisit();
 	env.status(503);
@@ -272,7 +272,7 @@ test("a reload waits for fresh confirmation and ignores old snooze timestamps", 
 	const env = setup({ cached: null, localStorage });
 	env.respond({ netid: "abc123", yalemoji: null });
 	let visible;
-	env.api.subscribeYaleMojiBanner("abc123", value => { visible = value; });
+	env.api.subscribeYaleMojiMissing("abc123", value => { visible = value; });
 	assert.equal(visible, false);
 	await env.tick();
 	assert.equal(visible, true);
@@ -282,7 +282,7 @@ test("finding an avatar on return keeps the banner hidden", async () => {
 	const env = setup();
 	env.respond({ netid: "abc123", yalemoji: null });
 	let visible;
-	env.api.subscribeYaleMojiBanner("abc123", value => { visible = value; });
+	env.api.subscribeYaleMojiMissing("abc123", value => { visible = value; });
 	await env.tick();
 	env.api.markYaleMojiVisit();
 	env.respond({ netid: "abc123", yalemoji: avatar });
@@ -297,7 +297,7 @@ test("cross-tab avatar updates hide the banner and cached absence cannot reopen 
 	const env = setup();
 	env.respond({ netid: "abc123", yalemoji: null });
 	let visible;
-	env.api.subscribeYaleMojiBanner("abc123", value => { visible = value; });
+	env.api.subscribeYaleMojiMissing("abc123", value => { visible = value; });
 	await env.tick();
 	assert.equal(visible, true);
 	env.localStorage.setItem("yalies-yalemoji", JSON.stringify({ netid: "abc123", avatar }));
@@ -313,7 +313,7 @@ test("visit and confirmation behavior works when storage is disabled", async () 
 	const env = setup({ localStorage: disabledStorage, sessionStorage: disabledStorage });
 	env.respond({ netid: "abc123", yalemoji: null });
 	let visible;
-	env.api.subscribeYaleMojiBanner("abc123", value => { visible = value; });
+	env.api.subscribeYaleMojiMissing("abc123", value => { visible = value; });
 	await env.tick();
 	assert.equal(visible, true);
 	env.api.markYaleMojiVisit();

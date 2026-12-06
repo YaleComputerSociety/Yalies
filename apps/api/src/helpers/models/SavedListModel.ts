@@ -1,4 +1,4 @@
-import { DataTypes, Model, Op, Sequelize } from "sequelize";
+import { DataTypes, Model, Op, Sequelize, type Transaction } from "sequelize";
 import { SEQUELIZE_DEFINITION_OPTIONS } from "../db.js";
 
 export const MAX_SAVED_LIST_NAME_LENGTH = 50;
@@ -41,13 +41,14 @@ export default class SavedListModel extends Model {
 		return SavedListModel.findAll({ where: { owner_netid: ownerNetid }, order: [["created_at", "ASC"], ["id", "ASC"]] });
 	}
 
-	static async isNameTaken(ownerNetid: string, name: string, exceptId?: number): Promise<boolean> {
+	static async isNameTaken(ownerNetid: string, name: string, exceptId?: number, transaction?: Transaction): Promise<boolean> {
 		const row = await SavedListModel.findOne({
 			where: {
 				owner_netid: ownerNetid,
 				...(exceptId !== undefined && { id: { [Op.ne]: exceptId } }),
 				[Op.and]: Sequelize.where(Sequelize.fn("LOWER", Sequelize.col("name")), name.toLowerCase()),
 			},
+			transaction,
 		});
 		return !!row;
 	}

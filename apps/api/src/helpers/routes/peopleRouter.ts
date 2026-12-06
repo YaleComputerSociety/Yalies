@@ -1,7 +1,7 @@
 import { asyncRoute } from "../loadControl.js";
 import express, {Request, Response} from "express";
 import PersonModel, { PERSON_ALLOWED_FILTER_FIELDS } from "../models/PersonModel.js";
-import { NETID_REGEX, type Person } from "yalies-shared";
+import { MAX_FILTER_LIST_MATCHES, NETID_REGEX, type Person } from "yalies-shared";
 import UserProfileModel from "../models/UserProfileModel.js";
 import ProfileLikeModel from "../models/ProfileLikeModel.js";
 import SavedContactModel from "../models/SavedContactModel.js";
@@ -188,7 +188,8 @@ function pruneCache() {
 export default class PeopleRouter {
 	getRouter = () => {
 		const router = express.Router();
-		router.post("/", CAS.requireAuthentication, asyncRoute(this.getPeople));
+		router.post("/", CAS.requireAuthentication, asyncRoute((req, res) => this.getPeople(req, res)));
+		router.post("/list-matches", CAS.requireAuthenticationSessionOnly, asyncRoute((req, res) => this.getPeople(req, res, true)));
 		router.get("/suggest", CAS.requireAuthentication, asyncRoute(this.getSuggestions));
 		return router;
 	};
@@ -278,7 +279,7 @@ export default class PeopleRouter {
 		res.status(200).json(suggestions);
 	};
 
-	getPeople = async (req: Request, res: Response) => {
+	getPeople = async (req: Request, res: Response, listMatches = false) => {
 		if (req.body.query != null && (typeof req.body.query !== "string" || req.body.query.length > 200)) {
 			res.status(400).send("Search query must be a string of at most 200 characters");
 			return;
@@ -307,7 +308,7 @@ export default class PeopleRouter {
 		const savedOwnerNetid = !req.headers.authorization && req.isAuthenticated() ? req.netid : undefined;
 		const cacheKey = getCacheKey(req.netid, `${searchMode}:${query}`, filtersRaw, excludedFilters, page, pageSize, randomSeed, savedOwnerNetid);
 		const cached = searchCache.get(cacheKey);
-		if (cached && Date.now() - cached.timestamp < SEARCH_CACHE_TTL_MS) {
+		if (!listMatches && cached && Date.now() - cached.timestamp < SEARCH_CACHE_TTL_MS) {
 			// Profile preferences must stay fresh across every viewer's cached searches.
 			const netids = cached.data.flatMap(person => person.netid ? [person.netid] : []);
 			const profiles = netids.length
@@ -321,6 +322,7 @@ export default class PeopleRouter {
 		}
 
 		let where: WhereOptions<PersonModel> = {};
+		const sendNoMatches = () => res.status(200).json(listMatches ? { count: 0, netids: [] } : []);
 		for(const field of Object.keys(filtersRaw)) {
 			if(SYNTHETIC_FILTER_FIELDS.has(field as SyntheticFilterField)) continue;
 			if(!(PERSON_ALLOWED_FILTER_FIELDS as readonly string[]).includes(field)) {
@@ -380,7 +382,7 @@ export default class PeopleRouter {
 					where = andWhere(where, this.constructInitialsQuery(initials));
 					searchOrder = getInitialsOrder();
 				} else {
-					res.status(200).json([]);
+					sendNoMatches();
 					return;
 				}
 
@@ -413,14 +415,14 @@ export default class PeopleRouter {
 		let savedOrder: string[] | null = null;
 		if(getFilterValues(filtersRaw, "is_saved").includes("true") || getFilterValues(filtersRaw, "saved_list").length > 0) {
 			if(!savedOwnerNetid) {
-				res.status(200).json([]);
+				sendNoMatches();
 				return;
 			}
 			const savedNetids = getFilterValues(filtersRaw, "saved_list").length > 0
 				? await SavedListMemberModel.getNetids(savedOwnerNetid, savedListIds)
 				: await SavedContactModel.getSavedNetids(savedOwnerNetid);
 			if(savedNetids.length === 0) {
-				res.status(200).json([]);
+				sendNoMatches();
 				return;
 			}
 			where = andWhere(where, { netid: { [Op.in]: savedNetids } });
@@ -430,7 +432,7 @@ export default class PeopleRouter {
 		let people: PersonModel[];
 		try {
 			let offset = page * pageSize;
-			const viewer = query || isBirthdaySearch ? await this.getSearchViewer(req.netid) : null;
+			const viewer = !listMatches && (query || isBirthdaySearch) ? await this.getSearchViewer(req.netid) : null;
 			if(query && searchMode === "full_name") {
 				const ids = await findNameSearchIds(PersonModel.sequelize!, query, async (condition, attributes) =>
 					await PersonModel.findAll({
@@ -438,14 +440,24 @@ export default class PeopleRouter {
 					}) as unknown as NameSearchCandidate[],
 					viewer,
 				);
-				const pageIds = ids.slice(offset, offset + Number(pageSize));
+				const pageIds = listMatches ? ids.slice(0, MAX_FILTER_LIST_MATCHES + 1) : ids.slice(offset, offset + Number(pageSize));
 				where = andWhere(where, { id: { [Op.in]: pageIds } });
 				searchOrder = pageIds.length ? [[Sequelize.fn("array_position",
 					Sequelize.literal(`ARRAY[${pageIds.map(id => PersonModel.sequelize!.escape(id)).join(",")}]::integer[]`),
 					Sequelize.col("id")), "ASC"]] : getInitialsOrder();
 				offset = 0;
-			} else if(query || isBirthdaySearch) {
+			} else if(!listMatches && (query || isBirthdaySearch)) {
 				searchOrder = [...searchProximity(viewer).sqlOrder(PersonModel.sequelize!), ...(searchOrder ?? getInitialsOrder())];
+			}
+			if(listMatches) {
+				const matches = await PersonModel.findAll({
+					where, attributes: ["netid"], limit: MAX_FILTER_LIST_MATCHES + 1, raw: true,
+				});
+				const netids = matches.length > MAX_FILTER_LIST_MATCHES ? [] : [...new Set(matches
+					.map(person => person.netid)
+					.filter(netid => netid && netid.toLowerCase() !== req.netid.toLowerCase()))];
+				res.status(200).json({ count: matches.length, netids });
+				return;
 			}
 			people = await PersonModel.findAll({
 				where,

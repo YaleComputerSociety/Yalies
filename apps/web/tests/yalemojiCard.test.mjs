@@ -9,7 +9,7 @@ import ts from "typescript";
 
 const require = createRequire(import.meta.url);
 
-function card(person, netid) {
+function card(person, netid, { expanded = false, previewHiddenYaleMoji = false, viewerMissingYaleMoji = false } = {}) {
 	function loadComponent(file) {
 		const exports = {};
 		const source = ts.transpileModule(readFileSync(new URL(`../src/components/${file}.tsx`, import.meta.url), "utf8"), {
@@ -18,9 +18,11 @@ function card(person, netid) {
 		runInNewContext(source, {
 			exports,
 			require: id => {
+				if(id === "./peoplegrid.module.scss") return { yalemoji_status_icon: "yalemoji_status_icon" };
 				if(id.endsWith(".scss")) return {};
-				if(id === "./NavigationShell") return { useSession: () => ({ netid }) };
+				if(id === "./NavigationShell") return { useSession: () => ({ netid, viewerMissingYaleMoji }) };
 				if(id === "./CardYaleMoji") return loadComponent("CardYaleMoji");
+				if(id === "./YaleMojiBackground") return loadComponent("YaleMojiBackground");
 				if(id === "@/hooks/useYaleMojiImageFit") return { useYaleMojiImageFit: () => undefined };
 				if(id === "@/hooks/expandedYaleMoji") return {
 					getExpandedYaleMoji: () => null, subscribeExpandedYaleMoji: () => () => {}, setExpandedYaleMoji: () => {},
@@ -30,7 +32,13 @@ function card(person, netid) {
 		});
 		return exports;
 	}
-	return renderToStaticMarkup(React.createElement(loadComponent("PersonCardShell").default, { person, onOpen: () => {} }, "Person details"));
+	if(expanded) {
+		return renderToStaticMarkup(React.createElement(loadComponent("CardYaleMoji").default, {
+			person, expanded: true, showStatusOnly: true, onExpandedChange: () => {},
+		}));
+	}
+	return renderToStaticMarkup(React.createElement(loadComponent("PersonCardShell").default,
+		{ person, previewHiddenYaleMoji, onOpen: () => {} }, "Person details"));
 }
 
 test("only the viewer's own card shows a default avatar", () => {
@@ -46,24 +54,64 @@ test("only the viewer's own card shows a default avatar", () => {
 });
 
 test("personal avatars still render for both the viewer and other people", () => {
-	const person = { netid: "other1", first_name: "Other", last_name: "Test", yalemoji: { png_url: "https://example.com/avatar.png" } };
+	const person = { netid: "other1", first_name: "Other", last_name: "Test", yalemoji: {
+		png_url: "https://example.com/avatar.png", background_url: "https://example.com/bg.svg",
+	} };
 	for(const viewerNetid of ["me1", "other1"]) {
 		const html = card(person, viewerNetid);
 		assert.match(html, /https:\/\/example\.com\/avatar\.png/);
+		assert.match(html, /background-image:url\(&quot;https:\/\/example\.com\/bg\.svg&quot;\)/);
 		assert.doesNotMatch(html, /default-avatar\.png/);
 		assert.match(html, /data-has-yalemoji="true"/);
 	}
 });
 
-test("opting out hides personal and default avatars for every viewer", () => {
+test("opting out shows the status icon only when a Yalemoji exists", () => {
 	for(const yalemoji of [null, { png_url: "https://example.com/avatar.png", background_url: "https://example.com/bg.svg" }]) {
 		const person = { netid: "hidden1", first_name: "Hidden", last_name: "Test", yalemoji,
 			user_profile: { netid: "hidden1", show_yalemoji: false } };
 		for(const viewer of ["hidden1", "other1", undefined]) {
 			const html = card(person, viewer);
-			assert.doesNotMatch(html, /avatar\.png|bg\.svg|Yalemoji status|Expand .*Yalemoji/);
-			assert.match(html, /data-has-yalemoji="false"/);
+			assert.doesNotMatch(html, /avatar\.png|bg\.svg|Expand .*Yalemoji/);
+			if(yalemoji) {
+				assert.match(html, /class="yalemoji_status_icon"/);
+				assert.match(html, /aria-expanded="false"/);
+				assert.match(html, /role="tooltip"[^>]*>Has a Yalemoji<\/span>/);
+				assert.match(html, /aria-hidden="true">Hidden has a Yalemoji/);
+				assert.match(html, /data-has-yalemoji="true"/);
+			} else {
+				assert.doesNotMatch(html, /Yalemoji status|yalemoji_status_icon/);
+				assert.match(html, /data-has-yalemoji="false"/);
+			}
 			assert.match(html, /Person details/);
 		}
 	}
+});
+
+test("expanded status describes the Yalemoji while keeping personal assets off the card", () => {
+	const html = card({ first_name: "Alex", last_name: "Morgan",
+		yalemoji: { png_url: "https://example.com/avatar.png", background_url: "https://example.com/bg.svg" } },
+		undefined, { expanded: true });
+	assert.match(html, /aria-expanded="true"/);
+	assert.match(html, /<use href="\/icons\/yalemoji\.svg\?v=2#mark"/);
+	assert.match(html, /<use href="\/icons\/yalemoji\.svg\?v=2#eyes"/);
+	assert.match(html, /aria-describedby="[^"]+"/);
+	assert.match(html, /aria-hidden="false">Alex has a Yalemoji/);
+	assert.doesNotMatch(html, /role="tooltip"/);
+	assert.doesNotMatch(html, /You should too!/);
+	assert.doesNotMatch(html, /example\.com/);
+});
+
+test("the status invites viewers with a confirmed missing Yalemoji", () => {
+	const person = { netid: "other1", first_name: "Alex", last_name: "Morgan",
+		yalemoji: { png_url: "https://example.com/avatar.png" }, user_profile: { show_yalemoji: false } };
+	assert.match(card(person, "me1", { viewerMissingYaleMoji: true }), /Alex has a Yalemoji\. You should too!/);
+	assert.doesNotMatch(card(person, "other1", { viewerMissingYaleMoji: true }), /You should too!/);
+});
+
+test("local preview can simulate the status on a card with no avatar data", () => {
+	const html = card({ netid: "demo1", first_name: "Alex", last_name: "Morgan" }, undefined, { previewHiddenYaleMoji: true });
+	assert.match(html, /class="yalemoji_status_icon"/);
+	assert.match(html, /Alex has a Yalemoji/);
+	assert.doesNotMatch(html, /default-avatar\.png/);
 });

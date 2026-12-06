@@ -133,7 +133,7 @@ export function subscribeYaleMoji(netid: string, listener: Listener): () => void
 	return () => { current.listeners.delete(listener); };
 }
 
-export function subscribeYaleMojiBanner(netid: string, listener: (visible: boolean) => void): () => void {
+export function subscribeYaleMojiMissing(netid: string, listener: (missing: boolean) => void): () => void {
 	const notify = () => {
 		const entry = entries.get(netid);
 		listener(!!entry?.confirmed && entry.avatar === null);

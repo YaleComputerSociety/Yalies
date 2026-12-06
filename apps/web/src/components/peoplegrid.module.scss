@@ -407,16 +407,7 @@
 }
 
 .yalemoji_background {
-	position: absolute;
-	inset: 0;
-	z-index: -1;
-	border-radius: var(--person-card-radius);
-	// Match the identity header: square SVG tiles preserve circles and patterns.
-	background-size: 220px 220px;
-	background-position: center;
-	background-repeat: repeat;
 	opacity: 0.22;
-	pointer-events: none;
 	transition: opacity 480ms ease;
 }
 
@@ -460,6 +451,40 @@
 	}
 }
 
+.yalemoji_status_button {
+	right: 6px;
+	bottom: 8px;
+	width: 44px;
+	height: 44px;
+	display: grid;
+	place-items: center;
+}
+
+.yalemoji_status_icon {
+	width: 35px;
+	height: 28px;
+	stroke: shared.$accent-color;
+}
+
+.yalemoji_status_eyes {
+	stroke: shared.$secondary-color;
+	stroke-opacity: 0.7;
+}
+
+.yalemoji_status_message {
+	position: absolute;
+	top: calc(50% + 20px);
+	inset-inline: 12px;
+	text-align: center;
+	font-size: 14px;
+	font-weight: 600;
+	color: shared.$accent-color;
+	pointer-events: none;
+	visibility: hidden;
+	opacity: 0;
+	transition: opacity 200ms ease, visibility 0s linear 200ms;
+}
+
 .person[data-yalemoji-expanded="true"] {
 	cursor: pointer;
 
@@ -482,11 +507,22 @@
 			transform: translate(50%, calc(50% - 2px)) scale(2.2);
 		}
 	}
+
+	.yalemoji_status_button {
+		bottom: calc(50% + 14px);
+	}
+
+	.yalemoji_status_message {
+		visibility: visible;
+		opacity: 1;
+		transition-delay: 180ms;
+	}
 }
 
 @media (prefers-reduced-motion: reduce) {
 	.card_content,
 	.yalemoji_background,
+	.yalemoji_status_message,
 	.yalemoji_button {
 		transition: none;
 	}
@@ -540,6 +576,18 @@
 		opacity: 1;
 		visibility: visible;
 		transition-delay: 0s;
+	}
+
+	&.yalemoji_status_tooltip {
+		right: 56px;
+		bottom: 30px;
+		transform: translateY(50%);
+	}
+
+	.yalemoji_status_button:is(:hover, :focus-visible) + & {
+		opacity: 1;
+		visibility: visible;
+		transition-delay: 100ms;
 	}
 
 	@media (prefers-reduced-motion: reduce) {

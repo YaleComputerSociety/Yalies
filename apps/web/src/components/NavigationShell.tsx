@@ -7,6 +7,7 @@ import ProfileSetupProvider from "./ProfileSetupProvider";
 import Topbar from "./Topbar";
 import YaleMojiBanner from "./YaleMojiBanner";
 import { getProfile } from "@/hooks/useProfileCache";
+import { subscribeYaleMojiMissing } from "@/hooks/yalemojiCache";
 
 type NavbarContentProps = Omit<NavbarProps, "isAuthenticated">;
 type NavbarContentState = { owner: symbol; pathname: string; props: NavbarContentProps };
@@ -15,6 +16,7 @@ const NavbarContentContext = createContext<RegisterNavbarContent | null>(null);
 type Session = {
 	isAuthenticated: boolean | undefined;
 	netid: string | undefined;
+	viewerMissingYaleMoji: boolean;
 	setAuthenticated: (authenticated: boolean) => void;
 };
 const SessionContext = createContext<Session | null>(null);
@@ -41,13 +43,21 @@ export default function NavigationShell({ children }: { children: React.ReactNod
 	const showNavbar = NAVBAR_ROUTES.has(pathname);
 	const [isAuthenticated, setAuthenticated] = useState<boolean>();
 	const [netid, setNetid] = useState<string>();
+	const [missingYaleMojiNetid, setMissingYaleMojiNetid] = useState<string>();
 	const [content, setContent] = useState<NavbarContentState | null>(null);
 	const register = useCallback<RegisterNavbarContent>((pathname, props) => {
 		const owner = Symbol();
 		setContent({ owner, pathname, props });
 		return () => setContent(current => current?.owner === owner ? null : current);
 	}, []);
-	const session = useMemo(() => ({ isAuthenticated, setAuthenticated, netid: isAuthenticated ? netid : undefined }), [isAuthenticated, netid]);
+	const viewerMissingYaleMoji = Boolean(isAuthenticated && netid && missingYaleMojiNetid === netid);
+	const session = useMemo(() => ({ isAuthenticated, setAuthenticated, netid: isAuthenticated ? netid : undefined, viewerMissingYaleMoji }),
+		[isAuthenticated, netid, viewerMissingYaleMoji]);
+
+	useEffect(() => {
+		setMissingYaleMojiNetid(undefined);
+		if(isAuthenticated && netid) return subscribeYaleMojiMissing(netid, missing => setMissingYaleMojiNetid(missing ? netid : undefined));
+	}, [isAuthenticated, netid]);
 
 	useEffect(() => {
 		if(!showNavbar) return;
@@ -68,7 +78,7 @@ export default function NavigationShell({ children }: { children: React.ReactNod
 			<NavbarContentContext.Provider value={register}>
 				<ProfileSetupProvider isAuthenticated={isAuthenticated}>
 					{showNavbar && <Topbar>
-						<YaleMojiBanner isAuthenticated={isAuthenticated} />
+						<YaleMojiBanner visible={viewerMissingYaleMoji} />
 						<Navbar {...navbarProps} isAuthenticated={isAuthenticated} />
 					</Topbar>}
 					{children}

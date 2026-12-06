@@ -131,6 +131,7 @@
 
 .identity_header {
 	position: relative;
+	isolation: isolate;
 	box-sizing: border-box;
 	min-height: 108px;
 	padding: 0.7rem 1rem 0.8rem;
@@ -140,9 +141,6 @@
 	justify-content: center;
 	color: #ffffff;
 	background: shared.$accent-color;
-	// Yalemoji SVGs use preserveAspectRatio="none", so the tile must be square.
-	background-size: 220px 220px;
-	background-position: center;
 
 	&:has(.header_avatar) {
 		padding: 2px 1rem;

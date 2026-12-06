@@ -1,12 +1,13 @@
 import express, { Request, Response } from "express";
 import { Op, Sequelize } from "sequelize";
+import { MAX_FILTER_LIST_MATCHES } from "yalies-shared";
 import CAS from "../cas.js";
 import SavedContactModel from "../models/SavedContactModel.js";
 import SavedListModel, { MAX_SAVED_LIST_NAME_LENGTH, MAX_SAVED_LIST_DESCRIPTION_LENGTH, MAX_SAVED_LISTS } from "../models/SavedListModel.js";
 import PersonModel from "../models/PersonModel.js";
 import SavedListMemberModel from "../models/SavedListMemberModel.js";
 import { invalidateSearchCache } from "./peopleRouter.js";
-import { ensureSavedLists, lockSavedLists, pruneUnlistedContacts } from "../savedLists.js";
+import { addSavedListMembers, ensureSavedLists, lockSavedLists, pruneUnlistedContacts } from "../savedLists.js";
 import { getImportCandidates, resolveImport } from "../savedListImport.js";
 
 export default class SavedListRouter {
@@ -14,6 +15,7 @@ export default class SavedListRouter {
 		const router = express.Router();
 		router.get("/", CAS.requireAuthenticationSessionOnly, this.getLists);
 		router.post("/", CAS.requireAuthenticationSessionOnly, this.createList);
+		router.post("/bulk-add", CAS.requireAuthenticationSessionOnly, this.bulkAdd);
 		router.post("/:id/duplicate", CAS.requireAuthenticationSessionOnly, this.duplicateList);
 		router.post("/:id/import", CAS.requireAuthenticationSessionOnly, this.importMembers);
 		router.patch("/:id", CAS.requireAuthenticationSessionOnly, this.renameList);
@@ -77,6 +79,68 @@ export default class SavedListRouter {
 		} catch(e) {
 			console.error(e);
 			return res.status(500).send("Error creating list");
+		}
+	};
+
+	bulkAdd = async (req: Request, res: Response) => {
+		const { netids, list_id, name: rawName } = req.body ?? {};
+		if(!Array.isArray(netids) || !netids.length || netids.length > MAX_FILTER_LIST_MATCHES
+			|| !netids.every(netid => typeof netid === "string" && netid.length > 0 && netid.length <= 255)) {
+			return res.status(400).send(`Supply 1 to ${MAX_FILTER_LIST_MATCHES} NetIDs`);
+		}
+		const listId = SavedListModel.parseId(list_id);
+		const name = this.parseName(rawName);
+		if(list_id === undefined ? name === undefined : listId === null || rawName !== undefined) {
+			return res.status(400).send(`Choose a list or enter a name of 1 to ${MAX_SAVED_LIST_NAME_LENGTH} characters`);
+		}
+		const owner = req.netid;
+		const candidates = [...new Set<string>(netids)].filter(netid => netid.toLowerCase() !== owner.toLowerCase());
+
+		try {
+			const result = await SavedListModel.sequelize!.transaction(async transaction => {
+				await lockSavedLists(owner, transaction);
+				const people = await PersonModel.findAll({
+					where: { netid: { [Op.in]: candidates } }, attributes: ["netid"], raw: true, transaction,
+				});
+				const matches = [...new Set(people.map(person => person.netid))];
+				if(!matches.length) return { status: 400, message: "No matching people can be saved" } as const;
+
+				let list: SavedListModel;
+				if(name !== undefined) {
+					if(await SavedListModel.count({ where: { owner_netid: owner }, transaction }) >= MAX_SAVED_LISTS) {
+						return { status: 400, message: `You can have at most ${MAX_SAVED_LISTS} lists` } as const;
+					}
+					if(await SavedListModel.isNameTaken(owner, name, undefined, transaction)) {
+						return { status: 409, message: "You already have a list with that name" } as const;
+					}
+					list = await SavedListModel.create({ owner_netid: owner, name }, { transaction });
+				} else {
+					const target = await SavedListModel.findOne({
+						where: { id: listId, owner_netid: owner }, transaction, lock: transaction.LOCK.UPDATE,
+					});
+					if(!target) return { status: 404, message: "List not found" } as const;
+					list = target;
+				}
+				const existing = await SavedListMemberModel.count({
+					where: { list_id: list.id, owner_netid: owner, saved_netid: { [Op.in]: matches } }, transaction,
+				});
+				await addSavedListMembers(owner, list.id, matches, transaction);
+				const contacts = await SavedContactModel.findAll({
+					where: { owner_netid: owner, saved_netid: { [Op.in]: matches } }, transaction,
+				});
+				const listIds = await SavedListMemberModel.getListIds(owner, matches, transaction);
+				return {
+					added: matches.length - existing,
+					name: list.name,
+					saved: contacts.map(contact => ({ ...contact.toSanitizedObject(), list_ids: listIds.get(contact.saved_netid) ?? [] })),
+				};
+			});
+			if("message" in result) return res.status(result.status).send(result.message);
+			invalidateSearchCache(owner);
+			return res.status(200).json(result);
+		} catch(error) {
+			console.error(error);
+			return res.status(500).send("Error adding people to list");
 		}
 	};
 
@@ -165,8 +229,7 @@ export default class SavedListRouter {
 				await list.reload({ transaction, lock: transaction.LOCK.UPDATE });
 				const members = await SavedListMemberModel.findAll({ where: { list_id: list.id, owner_netid: req.netid }, transaction });
 				const existing = new Set(members.map(member => member.saved_netid));
-				await SavedContactModel.bulkCreate(resolution.netids.map(netid => ({ owner_netid: req.netid, saved_netid: netid })), { ignoreDuplicates: true, transaction });
-				await SavedListMemberModel.bulkCreate(resolution.netids.map(netid => ({ list_id: list.id, owner_netid: req.netid, saved_netid: netid })), { ignoreDuplicates: true, transaction });
+				await addSavedListMembers(req.netid, list.id, resolution.netids, transaction);
 				return resolution.netids.filter(netid => !existing.has(netid)).length;
 			});
 			invalidateSearchCache(req.netid);

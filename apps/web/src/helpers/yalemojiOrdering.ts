@@ -9,22 +9,12 @@ export function prioritizeYaleMojis(people: Person[]): Person[] {
 	return [...people.filter(hasYaleMoji), ...people.filter(person => !hasYaleMoji(person))];
 }
 
-export function prioritizeYaleMojisWithinYear(people: Person[]): Person[] {
-	const years = new Map<Person["year"], { people: Person[]; next: number }>();
-	for(const person of people) {
-		let group = years.get(person.year);
-		if(!group) {
-			group = { people: [], next: 0 };
-			years.set(person.year, group);
-		}
-		group.people.push(person);
-	}
-	years.forEach(group => { group.people = prioritizeYaleMojis(group.people); });
-	// Preserve the API's year order, including any interleaved or missing years.
-	return people.map(person => {
-		const group = years.get(person.year)!;
-		return group.people[group.next++];
-	});
+export function appendPeopleBatch(previous: Person[], batch: Person[], randomBrowse: boolean): Person[] {
+	const seenNetids = new Set(previous.map(person => person.netid));
+	const newPeople = batch.filter(person => !person.netid || !seenNetids.has(person.netid));
+	// Sort only new results so infinite scrolling preserves the visible order.
+	const orderedBatch = randomBrowse ? spreadYaleMojis(newPeople) : prioritizeYaleMojis(newPeople);
+	return [...previous, ...orderedBatch];
 }
 
 // Apply to each incoming browse batch so loading more never moves earlier cards.

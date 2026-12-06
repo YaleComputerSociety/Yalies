@@ -90,6 +90,16 @@
 	}
 }
 
+.filters_actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+
+	@media (max-width: shared.$TABLET_WIDTH) {
+		display: none;
+	}
+}
+
 .reset {
 	padding: 4px 7px;
 	font-size: 10px;

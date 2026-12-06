@@ -661,13 +661,13 @@
 
 .yalemoji_card { display: flex; flex-direction: column; justify-content: space-between; gap: 18px; }
 .yalemoji_preview {
+	position: relative;
+	isolation: isolate;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
 	justify-content: center;
 	background: shared.$muted-color;
-	background-size: cover;
-	background-position: center;
 	border-radius: 12px;
 	padding: 10px;
 	text-decoration: none;
@@ -675,8 +675,8 @@
 	flex: 1;
 	min-height: 200px;
 	img { width: 100%; max-width: 200px; height: 190px; object-fit: contain; }
-	span { font-size: 12px; font-weight: 500; padding: 7px; background: shared.$card-background-color; border-radius: 6px; }
 }
+.yalemoji_preview_label { font-size: 12px; font-weight: 500; padding: 7px; background: shared.$card-background-color; border-radius: 6px; }
 .yalemoji_toggle { justify-content: space-between; font-size: 12px; line-height: 1.5; }
 
 .stats_card {

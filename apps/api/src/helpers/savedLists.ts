@@ -10,6 +10,13 @@ export async function lockSavedLists(ownerNetid: string, transaction: Transactio
 	});
 }
 
+export async function addSavedListMembers(ownerNetid: string, listId: number, netids: string[], transaction: Transaction) {
+	const contacts = netids.map(netid => ({ owner_netid: ownerNetid, saved_netid: netid }));
+	await SavedContactModel.bulkCreate(contacts, { ignoreDuplicates: true, transaction });
+	await SavedListMemberModel.bulkCreate(contacts.map(contact => ({ ...contact, list_id: listId })),
+		{ ignoreDuplicates: true, transaction });
+}
+
 export async function pruneUnlistedContacts(ownerNetid: string, transaction: Transaction, netids?: string[]) {
 	if(netids?.length === 0) return [];
 	const removed = await SavedContactModel.sequelize!.query<{ saved_netid: string }>(`

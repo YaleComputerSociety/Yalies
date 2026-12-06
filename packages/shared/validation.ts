@@ -1,6 +1,7 @@
 
 export const YALE_COLLEGE = "Yale College";
 export const YALE_COLLEGE_CODE = "YC";
+export const MAX_FILTER_LIST_MATCHES = 500;
 
 export const VALID_COLLEGES = [
 	"Benjamin Franklin College", "Berkeley College", "Branford College",

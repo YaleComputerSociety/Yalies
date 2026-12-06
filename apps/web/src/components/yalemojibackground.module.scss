@@ -1,0 +1,18 @@
+.background {
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	border-radius: inherit;
+	overflow: hidden;
+	pointer-events: none;
+	container-type: size;
+}
+
+.paint {
+	position: absolute;
+	inset: 0;
+	background-position: center;
+	background-repeat: no-repeat;
+	// Give stretchable SVGs an explicitly square viewport even on wide cards.
+	background-size: max(100cqw, 100cqh) max(100cqw, 100cqh);
+}

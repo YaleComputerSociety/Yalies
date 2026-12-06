@@ -5,6 +5,7 @@ import styles from "./profilebutton.module.scss";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import YaleMojiLink from "./YaleMojiLink";
+import YaleMojiBackground from "./YaleMojiBackground";
 import { getProfile, prefetchProfile, invalidateProfileCache } from "@/hooks/useProfileCache";
 import { clearYaleMojiCache, subscribeYaleMoji } from "@/hooks/yalemojiCache";
 import { API, Person, YaleMojiAvatar } from "yalies-shared";
@@ -231,7 +232,8 @@ export default function ProfileButton({
 				</button>
 				{open && (
 					<div className={`${styles.dropdown} ${closing ? styles.closing : ""}`}>
-						<div className={styles.identity_header} style={avatarStyle}>
+						<div className={styles.identity_header}>
+							{avatar && <YaleMojiBackground url={avatar.background_url} />}
 							{avatar && <YaleMojiLink
 								className={styles.header_edit}
 								href="https://yalemoji.com/editor?ref=yalies"

@@ -3,7 +3,7 @@ import { API_URL } from "@/consts";
 
 import styles from "./filters.module.scss";
 import Dropdown, { DropdownOption, DropdownSubMenu } from "./Dropdown";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { API, YALE_COLLEGE, US_STATES } from "yalies-shared";
 import { filterExclusionUpdate, filterSelectionUpdate, selectedFilterValues } from "@/helpers/filterSelection";
 
@@ -39,6 +39,7 @@ export default function Filters({
 	reset,
 	filtersAreDefault,
 	open,
+	action,
 }: {
 	filters: Record<string, string[]>;
 	setFilterValue: (key: string, newValue: string[]) => void;
@@ -46,6 +47,7 @@ export default function Filters({
 	reset: () => void;
 	filtersAreDefault: boolean;
 	open: boolean;
+	action?: ReactNode;
 }) {
 	const [schoolOptions, setSchoolOptions] = useState<DropdownOption[]>([
 		{ label: YALE_COLLEGE, value: YALE_COLLEGE },
@@ -223,13 +225,17 @@ export default function Filters({
 						...birthMonths.filter(month => !val.some(date => date.split("-")[0] === month)), ...val,
 					])}
 				/>
-				<button
-					className={`${styles.reset} ${!filtersAreDefault ? styles.active : ""}`}
-					onClick={reset}
-					disabled={filtersAreDefault}
-				>
-					Reset
-				</button>
+				<div className={styles.filters_actions}>
+					<button
+						type="button"
+						className={`${styles.reset} ${!filtersAreDefault ? styles.active : ""}`}
+						onClick={reset}
+						disabled={filtersAreDefault}
+					>
+						Reset
+					</button>
+					{action}
+				</div>
 			</div>
 		</div>
 	);

@@ -232,7 +232,7 @@ test("independent word fallback deduplicates people", async () => {
 	assert.deepEqual(await matches("ben ben", [7, 8]), [7, 8]);
 });
 
-async function people(body, netid = "viewer", apiKey = false) {
+async function people(body, netid = "viewer", apiKey = false, listMatches = false) {
 	let status = 200;
 	let result;
 	const response = {
@@ -244,7 +244,7 @@ async function people(body, netid = "viewer", apiKey = false) {
 		body: { searchMode: "full_name", ...body }, netid,
 		headers: apiKey ? { authorization: "Bearer test" } : {},
 		isAuthenticated: () => true,
-	}, response);
+	}, response, listMatches);
 	assert.equal(status, 200, JSON.stringify(result));
 	return result;
 }
@@ -568,6 +568,41 @@ test("bulk import adds exact directory identities once and preserves private not
 	assert.equal(noMatches.matched, 0);
 	assert.equal(await SavedListMemberModel.count({ where: { list_id: list.id } }), 3);
 	await savedAction(lists.importMembers, owner, { id: list.id }, { text: "" }, 400);
+});
+
+test("filtered list matches cross pagination and enforce the 500-person cutoff", async () => {
+	const major = "Bulk match test";
+	await PersonModel.bulkCreate(Array.from({ length: 501 }, (_, index) => ({
+		id: 1000 + index, netid: `bulk${index}`, first_name: "Bulk", last_name: "Fixture",
+		major, year: index < 500 ? 2028 : 2029, school: "Yale College",
+	})));
+	const filters = { major: [major], school: ["Yale College"] };
+	const body = { filters: { ...filters, year: ["2028"] }, page_size: 1 };
+	assert.equal((await people(body)).length, 1);
+	const matches = await people(body, "viewer", false, true);
+	assert.equal(matches.count, 500);
+	assert.equal(new Set(matches.netids).size, 500);
+	assert.deepEqual(await people({ filters }, "viewer", false, true), { count: 501, netids: [] });
+	assert.deepEqual(await people({ filters: { ...filters, year: ["2030"] } }, "viewer", false, true), { count: 0, netids: [] });
+});
+
+test("bulk list adds can create a list, preserve notes, and be retried without duplicates", async () => {
+	const owner = "bulk-add-test";
+	const lists = new SavedListRouter();
+	const { list: other } = await savedAction(lists.createList, owner, {}, { name: "Other list" }, 201);
+	await savedAction(new SavedRouter().saveContact, owner, { netid: "ben1" }, { list_id: other.id, note: "Keep this" });
+	const netids = ["ben1", "ben2", "ben2"];
+	const created = await savedAction(lists.bulkAdd, owner, {}, { name: "Filtered people", netids });
+	assert.equal(created.added, 2);
+	const ben = created.saved.find(contact => contact.saved_netid === "ben1");
+	assert.equal(ben.note, "Keep this");
+	const listId = ben.list_ids.find(id => id !== other.id);
+	assert.ok(listId);
+	assert.equal((await savedAction(lists.bulkAdd, owner, {}, { list_id: listId, netids })).added, 0);
+	await savedAction(lists.bulkAdd, "another", {}, { list_id: listId, netids }, 404);
+	await savedAction(lists.bulkAdd, owner, {}, { name: "Filtered people", netids }, 409);
+	await savedAction(lists.bulkAdd, owner, {}, { name: "Too many", netids: Array(501).fill("ben1") }, 400);
+	assert.equal(await SavedListModel.count({ where: { owner_netid: owner } }), 2);
 });
 
 test("list descriptions persist, validate one-line length, and survive rename and duplicate", async () => {

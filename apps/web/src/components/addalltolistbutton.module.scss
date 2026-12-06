@@ -1,0 +1,78 @@
+@use "../shared.scss";
+
+.control {
+	position: relative;
+	display: inline-flex;
+}
+
+.button {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 4px 7px;
+	border: 1px solid shared.$border-color;
+	border-radius: 4px;
+	background: shared.$card-background-color;
+	color: shared.$foreground-color;
+	font: inherit;
+	font-size: 12px;
+	font-weight: 600;
+	white-space: nowrap;
+	cursor: pointer;
+
+	svg {
+		height: 10px;
+	}
+
+	&:hover:not(:disabled),
+	&[aria-expanded="true"] {
+		border-color: shared.$accent-color;
+	}
+
+	&:disabled,
+	&[aria-disabled="true"] {
+		color: shared.$secondary-color;
+		cursor: default;
+	}
+}
+
+.dropdown {
+	&:focus {
+		outline: none;
+	}
+
+	button[aria-disabled="true"] {
+		cursor: default;
+	}
+
+	input:focus-visible {
+		outline: 1px solid shared.$accent-color;
+		outline-offset: 3px;
+	}
+}
+
+.feedback {
+	margin: 4px 8px;
+	color: shared.$secondary-color;
+	font-size: 12px;
+}
+
+.status {
+	position: absolute;
+	top: calc(100% + 6px);
+	left: 0;
+	z-index: 1;
+	width: max-content;
+	max-width: min(220px, 50vw);
+	pointer-events: none;
+
+	&:not(:empty) {
+		padding: 5px 8px;
+		border: 1px solid shared.$border-color;
+		border-radius: 4px;
+		background: shared.$card-background-color;
+		color: shared.$foreground-color;
+		font-size: 12px;
+		overflow-wrap: anywhere;
+	}
+}

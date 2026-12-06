@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState, type CSSProperties, type RefObject } from "react";
 
 // Render menus outside cards and size them against the actual browser viewport.
-export function usePopoverPosition(open: boolean, trigger: RefObject<HTMLElement>, menu: RefObject<HTMLElement>, width: number) {
+export function usePopoverPosition(open: boolean, trigger: RefObject<HTMLElement>, menu: RefObject<HTMLElement>, width: number, align: "start" | "end" = "end") {
 	const [position, setPosition] = useState<CSSProperties>({ position: "fixed", visibility: "hidden" });
 	useLayoutEffect(() => {
 		if(!open) return;
@@ -21,9 +21,10 @@ export function usePopoverPosition(open: boolean, trigger: RefObject<HTMLElement
 			const naturalHeight = menu.current.scrollHeight + 2;
 			const showAbove = below < Math.min(naturalHeight, 400) && above > below;
 			const maxHeight = Math.max(0, Math.min(400, showAbove ? above : below));
+			const left = align === "start" ? rect.left : rect.right - menuWidth;
 			setPosition({
 				position: "fixed", visibility: "visible", width: menuWidth, maxHeight,
-				left: Math.max(offsetLeft + margin, Math.min(rect.right - menuWidth, offsetLeft + viewportWidth - menuWidth - margin)),
+				left: Math.max(offsetLeft + margin, Math.min(left, offsetLeft + viewportWidth - menuWidth - margin)),
 				top: showAbove ? rect.top - gap - Math.min(naturalHeight, maxHeight) : rect.bottom + gap,
 			});
 		};
@@ -41,6 +42,6 @@ export function usePopoverPosition(open: boolean, trigger: RefObject<HTMLElement
 			window.visualViewport?.removeEventListener("scroll", update);
 			observer.disconnect();
 		};
-	}, [open, trigger, menu, width]);
+	}, [open, trigger, menu, width, align]);
 	return position;
 }

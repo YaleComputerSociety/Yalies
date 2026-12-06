@@ -9,33 +9,26 @@ const source = ts.transpileModule(readFileSync(new URL("../src/helpers/yalemojiO
 	compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 runInNewContext(source, { exports });
-const { prioritizeYaleMojis, prioritizeYaleMojisWithinYear, spreadYaleMojis } = exports;
+const { appendPeopleBatch, prioritizeYaleMojis, spreadYaleMojis } = exports;
 
 function person(netid, year = 2029, avatar = false) {
 	return { netid, year, first_name: netid, last_name: "Test", yalemoji: avatar ? { png_url: `${netid}.png` } : null };
 }
 const ids = people => Array.from(people, person => person.netid);
 
-test("search promotes avatars within each year and preserves proximity order in both groups", () => {
+test("search promotes avatars within a batch and preserves API order in both groups", () => {
 	const people = [person("a"), person("b", 2029, true), person("c"), person("d", 2029, true),
 		person("e", 2028), person("f", 2028, true), person("g", 2030)];
 	const original = [...people];
-	assert.deepEqual(ids(prioritizeYaleMojisWithinYear(people)), ["b", "d", "a", "c", "f", "e", "g"]);
+	assert.deepEqual(ids(appendPeopleBatch([], people, false)), ["b", "d", "f", "a", "c", "e", "g"]);
 	assert.deepEqual(people, original);
 });
 
-test("later search batches can promote avatars to the top of their loaded year", () => {
-	const first = [person("a"), person("b", 2029, true)];
-	const second = [person("c", 2029, true), person("d", 2028), person("e", 2028, true)];
-	assert.deepEqual(ids(prioritizeYaleMojisWithinYear([...first, ...second])), ["b", "c", "a", "e", "d"]);
-});
-
-test("search preserves year positions even for interleaved and missing years", () => {
-	const people = [person("a", 2029), person("b", 2028), person("c", 2029, true),
-		{ ...person("d"), year: undefined }, person("e", 2028, true), { ...person("f", 2029, true), year: undefined }];
-	const ordered = prioritizeYaleMojisWithinYear(people);
-	assert.deepEqual(Array.from(ordered, person => person.year), people.map(person => person.year));
-	assert.deepEqual(ids(ordered), ["c", "e", "a", "f", "b", "d"]);
+test("later search batches promote their own avatars without moving or repeating earlier cards", () => {
+	const first = appendPeopleBatch([], [person("a"), person("b", 2029, true)], false);
+	const second = [person("d", 2028), person("c", 2029, true), person("a", 2029, true), person("e", 2028, true)];
+	assert.deepEqual(ids(appendPeopleBatch(first, second, false)), ["b", "a", "c", "e", "d"]);
+	assert.deepEqual(ids(first), ["b", "a"]);
 });
 
 test("birthdays promote all avatars regardless of year while preserving relative rank", () => {
@@ -74,11 +67,11 @@ test("browse spacing adapts to every avatar count without losing people or relat
 });
 
 test("later browse batches promote their own avatars and leave earlier cards in place", () => {
-	const first = spreadYaleMojis([person("a"), person("b", 2029, true), person("c")]);
-	const second = spreadYaleMojis([person("d"), person("e", 2029, true), person("f")]);
-	const third = spreadYaleMojis([person("g"), person("h")]);
-	assert.deepEqual(ids([...first, ...second, ...third]), ["b", "a", "c", "e", "d", "f", "g", "h"]);
-	for(const order of [prioritizeYaleMojis, prioritizeYaleMojisWithinYear, spreadYaleMojis]) {
+	const first = appendPeopleBatch([], [person("a"), person("b", 2029, true), person("c")], true);
+	const second = appendPeopleBatch(first, [person("d"), person("e", 2029, true), person("f")], true);
+	const third = appendPeopleBatch(second, [person("g"), person("h")], true);
+	assert.deepEqual(ids(third), ["b", "a", "c", "e", "d", "f", "g", "h"]);
+	for(const order of [prioritizeYaleMojis, spreadYaleMojis]) {
 		assert.deepEqual(ids(order([])), []);
 	}
 });
@@ -86,7 +79,7 @@ test("later browse batches promote their own avatars and leave earlier cards in 
 test("hidden avatars do not receive search, birthday, or browse priority", () => {
 	const hidden = { ...person("hidden", 2029, true), user_profile: { netid: "hidden", show_yalemoji: false } };
 	const people = [person("ordinary"), hidden, person("visible", 2029, true)];
-	for(const order of [prioritizeYaleMojis, prioritizeYaleMojisWithinYear, spreadYaleMojis]) {
+	for(const order of [prioritizeYaleMojis, spreadYaleMojis]) {
 		assert.deepEqual(ids(order(people)), ["visible", "ordinary", "hidden"]);
 	}
 });

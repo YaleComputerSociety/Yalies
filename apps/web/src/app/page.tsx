@@ -4,9 +4,10 @@ import { parseSearch } from "@/helpers/searchQuery";
 import Notifications from "@/components/Notifications";
 import PeopleGrid from "@/components/PeopleGrid";
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
-import { Person, API, YALE_COLLEGE } from "yalies-shared";
+import { Person, API, MAX_FILTER_LIST_MATCHES, YALE_COLLEGE } from "yalies-shared";
 import { NavbarContent, useSession } from "@/components/NavigationShell";
 import Filters from "@/components/Filters";
+import AddAllToListButton from "@/components/AddAllToListButton";
 import Splash from "@/components/Splash";
 import Searchbar from "@/components/Searchbar";
 import SearchModeToggle, { type SearchMode } from "@/components/SearchModeToggle";
@@ -18,7 +19,7 @@ import { sendGAEvent } from "@next/third-parties/google";
 import { getHomeCache, setHomeCache, invalidateHomeCache } from "@/hooks/useHomeCache";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCaretUp } from "@fortawesome/free-solid-svg-icons";
-import { prioritizeYaleMojis, prioritizeYaleMojisWithinYear, spreadYaleMojis } from "@/helpers/yalemojiOrdering";
+import { appendPeopleBatch } from "@/helpers/yalemojiOrdering";
 
 const RESULT_LABEL_WORDS = ["students", "people", "Yalies", "bulldogs"];
 const PAGE_SIZE = 20;
@@ -58,7 +59,7 @@ function filtersAreDefaultBrowse(filters: Record<string, string[]> | null) {
 }
 
 export default function HomePage() {
-	const { setAuthenticated } = useSession();
+	const { isAuthenticated, setAuthenticated } = useSession();
 	const homeCache = getHomeCache();
 
 	const [isUnauthenticated, setUnauthenticated] = useState(false);
@@ -78,16 +79,57 @@ export default function HomePage() {
 	const [resultsLabel, setResultsLabel] = useState(getResultsLabel(homeCache?.people.length ?? 0));
 	const [isCompact, setIsCompact] = useState<boolean | null>(null);
 	const [compactFiltersOpen, setCompactFiltersOpen] = useState(false);
+	const [previewHiddenYaleMoji, setPreviewHiddenYaleMoji] = useState(false);
+	const [listMatches, setListMatches] = useState<{ request: string; count: number; netids: string[] } | null>(null);
 	const filterDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const restoredFromCache = useRef(!!homeCache);
 	const activeSearchRequest = useRef<AbortController | null>(null);
 	const searchRequestVersion = useRef(0);
-	const displayedPeople = useMemo(() => {
-		if(query.length === 0 && filtersAreDefaultBrowse(filters)) return people;
-		const isBirthdaySearch = ["birthday", "birth_date", "birth_month", "birth_day"]
-			.some(field => (filters?.[field]?.length ?? 0) > 0);
-		return isBirthdaySearch ? prioritizeYaleMojis(people) : prioritizeYaleMojisWithinYear(people);
-	}, [people, query, filters]);
+
+	useEffect(() => {
+		if(process.env.NODE_ENV !== "development" || !["localhost", "127.0.0.1"].includes(window.location.hostname)) return;
+		const mode = new URLSearchParams(window.location.search).get("previewYalemoji");
+		const storageKey = "yalies-preview-hidden-yalemoji";
+		// Keep the fixture active through the local login redirect.
+		if(mode === "hidden") sessionStorage.setItem(storageKey, "true");
+		if(mode === "off") sessionStorage.removeItem(storageKey);
+		setPreviewHiddenYaleMoji(sessionStorage.getItem(storageKey) === "true");
+	}, []);
+	const listMatchRequest = useMemo(() => {
+		const hasSelectedFilter = Object.entries(filters ?? {}).some(([field, values]) =>
+			values.some(value => field !== "school" || value !== YALE_COLLEGE));
+		if(!isAuthenticated || !filters || !hasSelectedFilter) return null;
+		const { queryActual, resolvedSearchMode, filterObject, excludedFilterObject } = parseSearch(query, searchMode, filters);
+		return JSON.stringify({
+			query: queryActual || null, searchMode: resolvedSearchMode, filters: filterObject, exclude_filters: excludedFilterObject,
+		});
+	}, [filters, isAuthenticated, query, searchMode]);
+
+	useEffect(() => {
+		setListMatches(null);
+		if(!listMatchRequest) return;
+		const controller = new AbortController();
+		const timer = setTimeout(async () => {
+			try {
+				const response = await fetch(`${API_URL}${API.peopleListMatches}`, {
+					method: "POST",
+					credentials: "include",
+					headers: { "Content-Type": "application/json" },
+					body: listMatchRequest,
+					signal: controller.signal,
+				});
+				if(!response.ok) return;
+				const matches: { count: number; netids: string[] } = await response.json();
+				if(!controller.signal.aborted) setListMatches({ ...matches, request: listMatchRequest });
+			} catch(error) {
+				if(!controller.signal.aborted) console.error(error);
+			}
+		}, 150);
+		return () => {
+			clearTimeout(timer);
+			controller.abort();
+		};
+	}, [listMatchRequest]);
 
 	useEffect(() => {
 		const label = RESULT_LABEL_WORDS[Math.floor(Math.random() * RESULT_LABEL_WORDS.length)];
@@ -186,12 +228,7 @@ export default function HomePage() {
 			setIsSearching(false);
 			return;
 		}
-		setPeople((prev) => {
-			if(currentPage === 0) return shouldUseRandomBrowseOrder ? spreadYaleMojis(newPeople) : newPeople;
-			const seenNetids = new Set(prev.map(person => person.netid).filter(Boolean));
-			const uniqueNewPeople = newPeople.filter(person => !person.netid || !seenNetids.has(person.netid));
-			return [...prev, ...(shouldUseRandomBrowseOrder ? spreadYaleMojis(uniqueNewPeople) : uniqueNewPeople)];
-		});
+		setPeople(previous => appendPeopleBatch(currentPage === 0 ? [] : previous, newPeople, shouldUseRandomBrowseOrder));
 		setCurrentPage((prev) => prev + 1);
 		setIsSearching(false);
 
@@ -302,6 +339,10 @@ export default function HomePage() {
 	}
 
 	const filtersAreDefault = filtersAreDefaultBrowse(filters);
+	const activeListMatches = listMatches?.request === listMatchRequest ? listMatches : null;
+	const addAllToList = listMatchRequest && (!activeListMatches || activeListMatches.count <= MAX_FILTER_LIST_MATCHES)
+		? <AddAllToListButton key={listMatchRequest} netids={activeListMatches?.netids ?? null} />
+		: null;
 
 	const showBirthdays = filtersAreDefault && query.length === 0 && birthdayPeople.length > 0 && people.length !== 1;
 
@@ -409,6 +450,7 @@ export default function HomePage() {
 				reset={reset}
 				filtersAreDefault={filtersAreDefault}
 				open={true}
+				action={addAllToList}
 			/>
 		</div>
 	);
@@ -426,6 +468,7 @@ export default function HomePage() {
 						>
 							Reset filters
 						</button>
+						{addAllToList}
 						<button
 							type="button"
 							className={`${styles.compact_toggle} ${compactFiltersOpen ? styles.open : ""}`}
@@ -493,7 +536,8 @@ export default function HomePage() {
 			)}
 			{showBirthdays && <BirthdaySection people={birthdayPeople} />}
 			<PeopleGrid
-				people={displayedPeople}
+				people={people}
+				previewHiddenYaleMoji={previewHiddenYaleMoji}
 				loadMoreFunction={getPeople}
 				hasReachedEnd={hasReachedEnd}
 				isSearching={isSearching}

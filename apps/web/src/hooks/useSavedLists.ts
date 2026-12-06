@@ -171,6 +171,16 @@ export async function importListMembers(listId: number, text: string): Promise<L
 	return data;
 }
 
+export async function bulkAddToList(netids: string[], destination: { list_id: number } | { name: string }) {
+	const data: Pick<ListImportResult, "added" | "saved"> & { name: string } =
+		await request(API.savedListBulkAdd, "POST", { netids, ...destination });
+	const entries = { ...state.entries };
+	for(const contact of data.saved) entries[contact.saved_netid] = { note: contact.note, listIds: contact.list_ids };
+	setState({ entries });
+	void refreshSavedLists().catch(e => console.error(e));
+	return data;
+}
+
 export async function duplicateList(listId: number): Promise<SavedList> {
 	const data: { list: SavedList; member_netids: string[] } = await request(API.savedListDuplicate(listId), "POST");
 	const entries = { ...state.entries };
