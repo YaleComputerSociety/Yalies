@@ -1,3 +1,4 @@
+import { positiveIntegerEnv } from "./loadControl.js";
 import { Sequelize } from "sequelize";
 import PersonModel from "./models/PersonModel.js";
 import SessionModel from "./models/SessionModel.js";
@@ -43,9 +44,10 @@ export default class DB {
 	constructor() {
 		this.#sql = new Sequelize(process.env.DATABASE_URL, {
 			logging: false,
+			pool: { max: positiveIntegerEnv("DB_POOL_MAX", 5), min: 0,
+				acquire: positiveIntegerEnv("DB_POOL_ACQUIRE_MS", 10000), idle: 10000 },
 		});
 		this.registerModels();
-		this.initializeDb();
 	}
 
 	initializeDb = async () => {
@@ -198,6 +200,7 @@ export default class DB {
 			`);
 		} catch (error) {
 			console.error("Error setting up database:", error);
+			throw error;
 		}
 		console.log("Database setup complete");
 	};
@@ -210,6 +213,7 @@ export default class DB {
 			console.log("Connected to the database");
 		} catch (error) {
 			console.error("Unable to connect to the database:", error);
+			throw error;
 		}
 	};
 
