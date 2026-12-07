@@ -23,22 +23,20 @@ const COLLEGE_EXPAND: Record<string, string> = {
 export function parseSearch(query: string, searchMode: SearchMode, filters: Record<string, string[]>) {
 	const { filterObject, excludedFilterObject } = splitFilterSelections(filters);
 	const words = query.trim().split(/\s+/);
-	let endOfName = words.length;
+	// A leading college code can be initials. Only later words can be shortcuts.
+	const searchWords = [words[0]];
 	for (let i = 1; i < words.length; i++) {
 		const word = words[i];
-		if (/^['’][0-9]{2}$/.test(word)) {
-			filterObject.year = ["20" + word.slice(1)];
-			endOfName = Math.min(endOfName, i);
-		} else if (/^[0-9]{2}$/.test(word)) {
-			filterObject.year = ["20" + word];
-			endOfName = Math.min(endOfName, i);
+		if (/^['’]?[0-9]{2}$/.test(word)) {
+			filterObject.year = ["20" + word.slice(-2)];
 		} else if (Object.hasOwn(COLLEGE_EXPAND, word)) {
 			filterObject.college = [COLLEGE_EXPAND[word]];
-			endOfName = Math.min(endOfName, i);
+		} else {
+			searchWords.push(word);
 		}
 	}
 
-	let queryActual = words.slice(0, endOfName).join(" ");
+	let queryActual = searchWords.join(" ");
 	let resolvedSearchMode = searchMode;
 	if (searchMode === "full_name") {
 		if (/^[a-z]{2,}\d{1,4}$/i.test(queryActual)) {
