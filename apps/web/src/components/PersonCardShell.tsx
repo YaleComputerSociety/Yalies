@@ -15,9 +15,9 @@ export default function PersonCardShell({ person, onOpen, children, notePreview,
 	previewHiddenYaleMoji?: boolean;
 }) {
 	const { netid, viewerMissingYaleMoji } = useSession();
-	const showYaleMoji = !previewHiddenYaleMoji && person.user_profile?.show_yalemoji !== false;
+	const showYaleMoji = !previewHiddenYaleMoji && !person.yalemoji_background_url && person.user_profile?.show_yalemoji !== false;
 	const showDefaultAvatar = showYaleMoji && Boolean(netid && person.netid === netid);
-	const hasYaleMoji = previewHiddenYaleMoji || Boolean(person.yalemoji?.png_url);
+	const hasYaleMoji = previewHiddenYaleMoji || Boolean(person.yalemoji?.png_url || person.yalemoji_background_url);
 	const showStatusOnly = !showYaleMoji && hasYaleMoji;
 	const cardId = useId();
 	const activeCard = useSyncExternalStore(subscribeExpandedYaleMoji, getExpandedYaleMoji, () => null);

@@ -9,6 +9,7 @@ import PeopleRouter, { invalidateSearchCache } from "../build/helpers/routes/peo
 
 const sql = new Sequelize("postgres://test:test@localhost/test", { logging: false });
 UserProfileModel.initModel(sql);
+PersonModel.initModel(sql);
 const originalKey = process.env.YALEMOJI_API_KEY;
 afterEach(() => {
   mock.restoreAll();
@@ -52,7 +53,7 @@ test("saving visibility persists both values and unrelated edits preserve the op
   assert.equal(query.mock.callCount(), 3);
 });
 
-test("cached searches refresh visibility after opt-out, opt-in and profile deletion while retaining avatars", async () => {
+test("cached searches refresh visibility after opt-out, opt-in and profile deletion while keeping backgrounds and suppressing private avatar URLs", async () => {
   process.env.YALEMOJI_API_KEY = "test-key";
   const avatar = {
     version: 1,
@@ -60,25 +61,30 @@ test("cached searches refresh visibility after opt-out, opt-in and profile delet
     svg_url: "https://example.com/avatar.svg",
     background_url: "https://example.com/background.svg",
   };
-  mock.method(globalThis, "fetch", async () => Response.json({ users: { target1: avatar } }));
   const directory = { netid: "target1", first_name: "Target", last_name: "Test" };
   const people = mock.method(PersonModel, "findAll", async () => [{ ...directory, toSanitizedObject: () => directory }]);
   let profiles = [];
+  mock.method(sql, "query", async () => [{
+    netid: "target1",
+    avatar: profiles[0]?.show_yalemoji === false ? null : avatar,
+    background_url: avatar.background_url,
+  }]);
   mock.method(UserProfileModel, "findAll", async () => profiles);
   mock.method(ProfileLikeModel, "findAll", async () => []);
   const router = new PeopleRouter();
   const req = { body: {}, headers: { authorization: "test" }, netid: "visibility-viewer" };
-  const search = async () => {
+  const search = async (visible = true) => {
     const res = response();
     await router.getPeople(req, res);
     assert.equal(res.code, 200);
-    assert.deepEqual(res.body[0].yalemoji, avatar);
+    assert.deepEqual(res.body[0].yalemoji, visible ? avatar : null);
+    assert.equal(res.body[0].yalemoji_background_url, visible ? undefined : avatar.background_url);
     return res.body[0];
   };
   assert.equal((await search()).user_profile, undefined);
   for(const visible of [false, true, false]) {
     profiles = [UserProfileModel.build({ netid: "target1", show_yalemoji: visible })];
-    assert.equal((await search()).user_profile.show_yalemoji, visible);
+    assert.equal((await search(visible)).user_profile.show_yalemoji, visible);
   }
   profiles = [];
   assert.equal((await search()).user_profile, undefined);

@@ -52,6 +52,7 @@ export type Person = {
     publications?: string;
 
     yalemoji?: YaleMojiAvatar | null;
+    yalemoji_background_url?: string;
     user_profile?: UserProfile;
     like_data?: { like_count: number; liked_by_me: boolean };
     saved_data?: { saved: boolean; note: string | null; list_ids: number[] };

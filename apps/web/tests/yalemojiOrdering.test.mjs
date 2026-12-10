@@ -9,77 +9,24 @@ const source = ts.transpileModule(readFileSync(new URL("../src/helpers/yalemojiO
 	compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 runInNewContext(source, { exports });
-const { appendPeopleBatch, prioritizeYaleMojis, spreadYaleMojis } = exports;
+const { appendPeopleBatch } = exports;
 
 function person(netid, year = 2029, avatar = false) {
 	return { netid, year, first_name: netid, last_name: "Test", yalemoji: avatar ? { png_url: `${netid}.png` } : null };
 }
 const ids = people => Array.from(people, person => person.netid);
 
-test("search promotes avatars within a batch and preserves API order in both groups", () => {
+test("search preserves the API ranking within a batch", () => {
 	const people = [person("a"), person("b", 2029, true), person("c"), person("d", 2029, true),
 		person("e", 2028), person("f", 2028, true), person("g", 2030)];
 	const original = [...people];
-	assert.deepEqual(ids(appendPeopleBatch([], people, false)), ["b", "d", "f", "a", "c", "e", "g"]);
+	assert.deepEqual(ids(appendPeopleBatch([], people)), ["a", "b", "c", "d", "e", "f", "g"]);
 	assert.deepEqual(people, original);
 });
 
-test("later search batches promote their own avatars without moving or repeating earlier cards", () => {
-	const first = appendPeopleBatch([], [person("a"), person("b", 2029, true)], false);
+test("later search batches keep API order without repeating earlier cards", () => {
+	const first = appendPeopleBatch([], [person("a"), person("b", 2029, true)]);
 	const second = [person("d", 2028), person("c", 2029, true), person("a", 2029, true), person("e", 2028, true)];
-	assert.deepEqual(ids(appendPeopleBatch(first, second, false)), ["b", "a", "c", "e", "d"]);
-	assert.deepEqual(ids(first), ["b", "a"]);
-});
-
-test("birthdays promote all avatars regardless of year while preserving relative rank", () => {
-	const people = [person("a"), person("b", 2029, true), person("c", 2028), person("d", 2028, true)];
-	assert.deepEqual(ids(prioritizeYaleMojis(people)), ["b", "d", "a", "c"]);
-});
-
-test("an empty or absent avatar URL does not receive priority", () => {
-	const people = [person("a"), { ...person("b"), yalemoji: { png_url: "" } }, person("c", 2029, true)];
-	assert.deepEqual(ids(prioritizeYaleMojis(people)), ["c", "a", "b"]);
-});
-
-test("sparse browse avatars start first and have three ordinary cards between them", () => {
-	const people = Array.from({ length: 20 }, (_, index) => person(`${index}`, 2029, index === 8 || index === 18));
-	const ordered = spreadYaleMojis(people);
-	assert.deepEqual(ids(ordered).slice(0, 5), ["8", "0", "1", "2", "18"]);
-	assert.deepEqual(ids(people).slice(0, 3), ["0", "1", "2"]);
-});
-
-test("browse spacing adapts to every avatar count without losing people or relative order", () => {
-	for(let count = 0; count <= 20; count++) {
-		const people = Array.from({ length: 20 }, (_, index) => person(`${index}`, 2029, index >= 20 - count));
-		const ordered = spreadYaleMojis(people);
-		const avatarIndexes = Array.from(ordered, (person, index) => person.yalemoji ? index : -1).filter(index => index >= 0);
-		assert.equal(ordered.length, people.length);
-		assert.equal(new Set(ids(ordered)).size, people.length);
-		assert.deepEqual(ids(ordered.filter(person => person.yalemoji)), ids(people.filter(person => person.yalemoji)));
-		assert.deepEqual(ids(ordered.filter(person => !person.yalemoji)), ids(people.filter(person => !person.yalemoji)));
-		if(count) assert.equal(avatarIndexes[0], 0);
-		for(let index = 1; index < avatarIndexes.length; index++) {
-			const gap = avatarIndexes[index] - avatarIndexes[index - 1] - 1;
-			assert.ok(gap >= 0 && gap <= 3);
-			if(count >= 10) assert.ok(gap <= 1);
-		}
-	}
-});
-
-test("later browse batches promote their own avatars and leave earlier cards in place", () => {
-	const first = appendPeopleBatch([], [person("a"), person("b", 2029, true), person("c")], true);
-	const second = appendPeopleBatch(first, [person("d"), person("e", 2029, true), person("f")], true);
-	const third = appendPeopleBatch(second, [person("g"), person("h")], true);
-	assert.deepEqual(ids(third), ["b", "a", "c", "e", "d", "f", "g", "h"]);
-	for(const order of [prioritizeYaleMojis, spreadYaleMojis]) {
-		assert.deepEqual(ids(order([])), []);
-	}
-});
-
-test("hidden avatars do not receive search, birthday, or browse priority", () => {
-	const hidden = { ...person("hidden", 2029, true), user_profile: { netid: "hidden", show_yalemoji: false } };
-	const people = [person("ordinary"), hidden, person("visible", 2029, true)];
-	for(const order of [prioritizeYaleMojis, spreadYaleMojis]) {
-		assert.deepEqual(ids(order(people)), ["visible", "ordinary", "hidden"]);
-	}
+	assert.deepEqual(ids(appendPeopleBatch(first, second)), ["a", "b", "d", "c", "e"]);
+	assert.deepEqual(ids(first), ["a", "b"]);
 });

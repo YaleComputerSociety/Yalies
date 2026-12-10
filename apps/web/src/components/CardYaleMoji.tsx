@@ -30,6 +30,8 @@ export default function CardYaleMoji({ person, expanded, onExpandedChange, showD
 	const avatarSource = showStatusOnly ? undefined : person.yalemoji?.png_url;
 	const isDefault = !avatarSource || avatarSource === failedSource;
 	const source = isDefault ? DEFAULT_AVATAR : avatarSource;
+	const backgroundUrl = showStatusOnly ? person.yalemoji_background_url ?? person.yalemoji?.background_url
+		: !isDefault ? person.yalemoji?.background_url : undefined;
 	const imageFit = useYaleMojiImageFit(isDefault ? undefined : avatarSource);
 	if(isDefault && !showDefaultAvatar && !showStatusOnly) return null;
 	const image = <img
@@ -50,8 +52,8 @@ export default function CardYaleMoji({ person, expanded, onExpandedChange, showD
 		}}
 	/>;
 	return <>
-		{!isDefault && person.yalemoji?.background_url &&
-			<YaleMojiBackground url={person.yalemoji.background_url} className={styles.yalemoji_background} />}
+		{backgroundUrl &&
+			<YaleMojiBackground url={backgroundUrl} className={styles.yalemoji_background} />}
 		{isDefault && !showStatusOnly ? <>
 			<button
 				type="button"

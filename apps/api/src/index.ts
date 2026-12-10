@@ -4,6 +4,7 @@ import path from "path";
 import WebServer from "./helpers/webServer.js";
 import CAS from "./helpers/cas.js";
 import DB from "./helpers/db.js";
+import { startYaleMojiSync } from "./helpers/yalemojiAvatar.js";
 
 if (process.env.NODE_ENV === "development") {
 	const configDir = fileURLToPath(new URL("../../../.config/external", import.meta.url));
@@ -17,6 +18,7 @@ const db = new DB();
 try {
 	await db.initializeDb();
 	new WebServer(db);
+	startYaleMojiSync(db.getSql());
 } catch {
 	await db.getSql().close();
 	process.exitCode = 1;

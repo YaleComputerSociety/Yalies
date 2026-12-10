@@ -13,3 +13,9 @@
 		height: 18px;
 	}
 }
+
+.load_more {
+	grid-column: 1 / -1;
+	justify-self: start;
+	font: inherit;
+}

@@ -14,6 +14,7 @@ import SavedContactModel from "../build/helpers/models/SavedContactModel.js";
 import SavedListModel from "../build/helpers/models/SavedListModel.js";
 import SavedListMemberModel from "../build/helpers/models/SavedListMemberModel.js";
 import { RECENTS_SETUP_SQL } from "../build/helpers/db.js";
+import { YALEMOJI_SYNC_SETUP_SQL } from "../build/helpers/yalemojiAvatar.js";
 import { getImportCandidates, resolveImport } from "../build/helpers/savedListImport.js";
 
 // Use a disposable Postgres database. Fixtures live in a rolled-back temporary
@@ -78,6 +79,7 @@ before(async () => {
 	await routerSql.query("CREATE TABLE recents (netid text, name text, query text)");
 	await routerSql.query("INSERT INTO recents VALUES ('historical', 'Historical user', 'HL')");
 	await routerSql.query(RECENTS_SETUP_SQL);
+	await routerSql.query(YALEMOJI_SYNC_SETUP_SQL);
 	await routerSql.query(RECENTS_SETUP_SQL); // Repeated startup must preserve old rows.
 	await PersonModel.bulkCreate([
 		{ id: 1, netid: "ben1", first_name: "Ben", last_name: "Ocean", image: null },
@@ -663,4 +665,33 @@ test("deleting lists unsaves only people with no remaining memberships and does 
 	const cleaned = await savedAction(lists.getLists, owner);
 	assert.deepEqual(cleaned.unsaved_netids, ["ben2"]);
 	assert.equal((await savedAction(saved.getSavedContact, owner, { netid: "ben2" })).saved, false);
+});
+
+test("Yalemoji browse shuffles within visibility groups before paginating", async () => {
+	const avatar = {
+		version: 1, png_url: "https://example.com/avatar.png",
+		svg_url: "https://example.com/avatar.svg", background_url: "https://example.com/background.svg",
+	};
+	await routerSql.query(`
+		INSERT INTO yalemoji_avatar (netid, avatar)
+		SELECT unnest(ARRAY['ben1', 'ben2', 'ben3']), CAST($avatar AS jsonb)
+	`, { bind: { avatar: JSON.stringify(avatar) } });
+	await UserProfileModel.create({ netid: "ben3", show_yalemoji: false });
+
+	const request = { yalemoji_browse: true, random_seed: 42, filters: { netid: ["ben1", "ben2", "ben3", "jl1"] } };
+	const all = await people(request, "browse-viewer");
+	assert.deepEqual(new Set(all.slice(0, 2).map(person => person.netid)), new Set(["ben1", "ben2"]));
+	assert.deepEqual(all.slice(2).map(person => person.netid), ["ben3"]);
+	for(let page = 0; page < all.length; page++) {
+		const results = await people({ ...request, page_size: 1, page }, "browse-viewer");
+		assert.deepEqual(results.map(person => person.netid), [all[page].netid]);
+	}
+	assert.deepEqual(await people({ ...request, page_size: 1, page: all.length }, "browse-viewer"), []);
+
+	await PersonModel.update({ birth_month: 1, birth_day: 15 }, { where: { netid: request.filters.netid } });
+	const birthdays = { ...request, filters: { ...request.filters, birth_month: 1, birth_day: 15 } };
+	assert.deepEqual((await people(birthdays, "browse-viewer")).map(person => person.netid),
+		[...all.map(person => person.netid), "jl1"]);
+	assert.deepEqual((await people({ ...birthdays, page_size: 1, page: all.length }, "browse-viewer"))
+		.map(person => person.netid), ["jl1"]);
 });

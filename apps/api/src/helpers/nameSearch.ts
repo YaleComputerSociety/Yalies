@@ -34,6 +34,7 @@ export interface SearchWord {
 }
 
 export interface NameSearchCandidate extends SearchPerson {
+	yalemoji_rank?: number;
 	id: number;
 	first_words: SearchWord[];
 	preferred_words: SearchWord[];
@@ -205,7 +206,7 @@ function compareCandidates(a: NameSearchCandidate, b: NameSearchCandidate) {
 
 // Filters belong in loadCandidates, BEFORE selecting the successful tier.
 // Return the entire ranked ID set; pagination must never cause a looser retry.
-export async function findNameSearchIds(sequelize: Sequelize, query: string, loadCandidates: CandidateLoader, viewer?: SearchPerson | null): Promise<number[]> {
+export async function findNameSearchIds(sequelize: Sequelize, query: string, loadCandidates: CandidateLoader, viewer?: SearchPerson | null, yalemojiRank?: ReturnType<typeof Sequelize.literal>): Promise<number[]> {
 	if (query.length > 200 || /[^\p{L}\p{M}\s.'’\-]/u.test(query)) return [];
 	const [normalized] = await sequelize.query<{ words: SearchWord[] }>(
 		"SELECT yalies_name_words(CAST($query AS text)) AS words", { bind: { query }, type: QueryTypes.SELECT },
@@ -214,11 +215,13 @@ export async function findNameSearchIds(sequelize: Sequelize, query: string, loa
 	if (!terms.length) return [];
 	const wordScores = new Map<string, Match | null>();
 	const { compare: compareProximity } = searchProximity(viewer);
+	const compareRank = (a: NameSearchCandidate, b: NameSearchCandidate) =>
+		(a.yalemoji_rank ?? 2) - (b.yalemoji_rank ?? 2) || compareProximity(a, b);
 	// For a single-word query, prefer the beginning of a legal/preferred first
 	// name over surname or interior-word hits, without changing match eligibility.
 	const givenNameStartsWithQuery = (candidate: NameSearchCandidate) => terms.length === 1
 		&& [candidate.first_words, candidate.preferred_words].some(words => words[0]?.text.startsWith(terms[0].text));
-	const attributes: FindAttributeOptions = ["id", ...(viewer ? ["year", "college"] : []), ...NAME_FIELDS.map((field, i) =>
+	const attributes: FindAttributeOptions = ["id", ...(yalemojiRank ? [[yalemojiRank, "yalemoji_rank"] as [ReturnType<typeof Sequelize.literal>, string]] : []), ...(viewer ? ["year", "college"] : []), ...NAME_FIELDS.map((field, i) =>
 		[Sequelize.fn("yalies_name_words", Sequelize.col(field)), ["first_words", "preferred_words", "last_words"][i]] as [ReturnType<typeof Sequelize.fn>, string],
 	)];
 	for (const fuzzy of [false, true]) {
@@ -230,7 +233,7 @@ export async function findNameSearchIds(sequelize: Sequelize, query: string, loa
 		if (!scored.length) continue;
 		const bestTier = scored.reduce((best, match) => Math.min(best, match.tier), Infinity);
 		return scored.filter(match => match.tier === bestTier)
-			.sort((a, b) => compareProximity(a.candidate, b.candidate)
+			.sort((a, b) => compareRank(a.candidate, b.candidate)
 				|| Number(givenNameStartsWithQuery(b.candidate)) - Number(givenNameStartsWithQuery(a.candidate))
 				|| b.score - a.score || compareCandidates(a.candidate, b.candidate))
 			.map(match => match.candidate.id);
@@ -260,7 +263,7 @@ export async function findNameSearchIds(sequelize: Sequelize, query: string, loa
 		}
 		remaining = unmatched;
 	}
-	return [...combined.values()].sort((a, b) => compareProximity(a.candidate, b.candidate)
+	return [...combined.values()].sort((a, b) => compareRank(a.candidate, b.candidate)
 		|| b.count - a.count || b.score - a.score || compareCandidates(a.candidate, b.candidate))
 		.map(match => match.candidate.id);
 }

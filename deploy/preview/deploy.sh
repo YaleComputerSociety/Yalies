@@ -37,9 +37,14 @@ JS
 
 node "$REPO_DIR/scripts/deploy/stage.mjs" "$PREVIEW_WORK/source"
 
+secret_args=()
+if [[ -n "${PREVIEW_YALEMOJI_SECRET:-}" ]]; then
+  secret_args=(--update-secrets "YALEMOJI_API_KEY=${PREVIEW_YALEMOJI_SECRET}")
+fi
+
 IMAGE="${REGION}-docker.pkg.dev/${PROJECT}/cloud-run-source-deploy/${SERVICE}:$(date -u +%Y%m%d-%H%M%S)"
 gcloud builds submit "$PREVIEW_WORK/source" \
-  --project "$PROJECT" \
+  --project "$PROJECT" --region "$REGION" \
   --config "$REPO_DIR/deploy/preview/cloudbuild.yaml" \
   --substitutions "_IMAGE=${IMAGE},_PREVIEW_ORIGIN=${ORIGIN}" \
   --quiet
@@ -48,7 +53,8 @@ gcloud run deploy "$SERVICE" \
   --project "$PROJECT" --region "$REGION" \
   --image "$IMAGE" --env-vars-file "$PREVIEW_WORK/runtime.json" \
   --network default --subnet default --vpc-egress private-ranges-only \
-  --memory 1Gi --cpu 1 --min-instances 0 --max-instances 2 \
+  --memory 1Gi --cpu 1 --no-cpu-throttling --min-instances 1 --max-instances 2 \
+  ${secret_args[@]+"${secret_args[@]}"} \
   --allow-unauthenticated --quiet
 
 echo "Development preview: $ORIGIN"

@@ -105,39 +105,36 @@ test("batch lookup respects the 100-NetID limit and skips empty or unconfigured 
   assert.equal(fetch.mock.callCount(), 2);
 });
 
-test("batch errors, timeouts, omitted users and malformed assets preserve search results", async () => {
-  const people = [{ netid: "abc123", first_name: "Alex", last_name: "Morgan", image: "https://photo.example/a.jpg" }];
+test("batch errors, timeouts, omitted users and malformed assets leave the lookup incomplete", async () => {
   const fetch = respond({ users: {} });
-  const missing = [{ ...people[0], yalemoji: null }];
   for (const body of [{}, { users: null }, { users: [] }, { users: {} }, { users: { abc123: { ...avatar, png_url: "javascript:alert(1)" } } }]) {
     fetch.mock.mockImplementation(async () => Response.json(body));
-    assert.deepEqual(await withYaleMojiAvatars(people), missing);
+    assert.equal((await getYaleMojiAvatars(["abc123"])).size, 0);
   }
   for (const status of [401, 429, 503]) {
     fetch.mock.mockImplementation(async () => Response.json({}, { status }));
-    assert.deepEqual(await withYaleMojiAvatars(people), missing);
+    assert.equal((await getYaleMojiAvatars(["abc123"])).size, 0);
   }
   fetch.mock.mockImplementation(async () => { throw new DOMException("Timed out", "TimeoutError"); });
-  assert.deepEqual(await withYaleMojiAvatars(people), missing);
+  assert.equal((await getYaleMojiAvatars(["abc123"])).size, 0);
   fetch.mock.mockImplementation(async () => Response.json({ users: { abc123: avatar } }));
-  assert.deepEqual(await withYaleMojiAvatars(people), [{ ...people[0], yalemoji: avatar }]);
-  assert.equal(people[0].yalemoji, undefined);
+  assert.deepEqual((await getYaleMojiAvatars(["abc123"])).get("abc123"), avatar);
 });
 
-test("enriches every search result, including people without photos or NetIDs, and refreshes reused rows", async () => {
+test("enriches every search result, from the snapshot and refreshes reused rows", async () => {
   const people = [
     { netid: "ABC123", first_name: "Alex", last_name: "Morgan" },
     { netid: "zz99", first_name: "Sam", last_name: "Rivera", image: "https://photo.example/s.jpg" },
     { first_name: "Taylor", last_name: "Patel" },
   ];
-  const fetch = respond({ users: { abc123: avatar, zz99: null } });
-  assert.deepEqual(await withYaleMojiAvatars(people), [
+  const sql = { query: mock.fn(async () => [{ netid: "abc123", avatar }]) };
+  assert.deepEqual(await withYaleMojiAvatars(people, sql), [
     { ...people[0], yalemoji: avatar }, { ...people[1], yalemoji: null }, { ...people[2], yalemoji: null },
   ]);
-  fetch.mock.mockImplementation(async () => Response.json({ users: { abc123: null, zz99: avatar } }));
-  assert.deepEqual(await withYaleMojiAvatars(people), [
+  sql.query.mock.mockImplementation(async () => [{ netid: "zz99", avatar }]);
+  assert.deepEqual(await withYaleMojiAvatars(people, sql), [
     { ...people[0], yalemoji: null }, { ...people[1], yalemoji: avatar }, { ...people[2], yalemoji: null },
   ]);
-  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(sql.query.mock.callCount(), 2);
   assert.ok(people.every(person => person.yalemoji === undefined));
 });

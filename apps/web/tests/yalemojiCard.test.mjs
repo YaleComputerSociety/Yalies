@@ -66,21 +66,22 @@ test("personal avatars still render for both the viewer and other people", () =>
 	}
 });
 
-test("opting out shows the status icon only when a Yalemoji exists", () => {
-	for(const yalemoji of [null, { png_url: "https://example.com/avatar.png", background_url: "https://example.com/bg.svg" }]) {
-		const person = { netid: "hidden1", first_name: "Hidden", last_name: "Test", yalemoji,
+test("private Yalemojis show their status icon and background", () => {
+	for(const backgroundUrl of [undefined, "https://example.com/bg.svg"]) {
+		const person = { netid: "hidden1", first_name: "Hidden", last_name: "Test", yalemoji: null, yalemoji_background_url: backgroundUrl,
 			user_profile: { netid: "hidden1", show_yalemoji: false } };
 		for(const viewer of ["hidden1", "other1", undefined]) {
 			const html = card(person, viewer);
-			assert.doesNotMatch(html, /avatar\.png|bg\.svg|Expand .*Yalemoji/);
-			if(yalemoji) {
+			assert.doesNotMatch(html, /avatar\.png|Expand .*Yalemoji/);
+			if(backgroundUrl) {
+				assert.match(html, /background-image:url\(&quot;https:\/\/example\.com\/bg\.svg&quot;\)/);
 				assert.match(html, /class="yalemoji_status_icon"/);
 				assert.match(html, /aria-expanded="false"/);
 				assert.match(html, /role="tooltip"[^>]*>Has a Yalemoji<\/span>/);
 				assert.match(html, /aria-hidden="true">Hidden has a Yalemoji/);
 				assert.match(html, /data-has-yalemoji="true"/);
 			} else {
-				assert.doesNotMatch(html, /Yalemoji status|yalemoji_status_icon/);
+				assert.doesNotMatch(html, /Yalemoji status|yalemoji_status_icon|bg\.svg/);
 				assert.match(html, /data-has-yalemoji="false"/);
 			}
 			assert.match(html, /Person details/);
@@ -88,7 +89,7 @@ test("opting out shows the status icon only when a Yalemoji exists", () => {
 	}
 });
 
-test("expanded status describes the Yalemoji while keeping personal assets off the card", () => {
+test("expanded status describes the Yalemoji and keeps the background visible", () => {
 	const html = card({ first_name: "Alex", last_name: "Morgan",
 		yalemoji: { png_url: "https://example.com/avatar.png", background_url: "https://example.com/bg.svg" } },
 		undefined, { expanded: true });
@@ -99,7 +100,8 @@ test("expanded status describes the Yalemoji while keeping personal assets off t
 	assert.match(html, /aria-hidden="false">Alex has a Yalemoji/);
 	assert.doesNotMatch(html, /role="tooltip"/);
 	assert.doesNotMatch(html, /You should too!/);
-	assert.doesNotMatch(html, /example\.com/);
+	assert.match(html, /bg\.svg/);
+	assert.doesNotMatch(html, /avatar\.png/);
 });
 
 test("the status invites viewers with a confirmed missing Yalemoji", () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Person } from "yalies-shared";
 import styles from "./birthdaysection.module.scss";
 import gridStyles from "./peoplegrid.module.scss";
@@ -11,7 +11,6 @@ import SaveToListButton from "./SaveToListButton";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCake, faGraduationCap, faHouse } from "@fortawesome/free-solid-svg-icons";
 import { COLLEGE_SHIELDS } from "@/consts";
-import { prioritizeYaleMojis } from "@/helpers/yalemojiOrdering";
 import { formatCardCollegeYear, formatCardMajor } from "@/helpers/cardLabels";
 import MajorIcon from "./MajorIcon";
 import { getMajorIconKind } from "@/helpers/majorIconKind";
@@ -43,9 +42,12 @@ function isBirthdayToday(person: Person) {
 	return person.birth_month === today.getMonth() + 1 && person.birth_day === today.getDate();
 }
 
-export default function BirthdaySection({ people }: { people: Person[] }) {
+export default function BirthdaySection({ people, onLoadMore, isLoading }: {
+	people: Person[];
+	onLoadMore?: () => void;
+	isLoading: boolean;
+}) {
 	const [selectedPerson, setSelectedPerson] = useState<Person | null>(null);
-	const orderedPeople = useMemo(() => prioritizeYaleMojis(people), [people]);
 
 	if (people.length === 0) return null;
 
@@ -56,7 +58,7 @@ export default function BirthdaySection({ people }: { people: Person[] }) {
 					<FontAwesomeIcon icon={faCake} />
 					<span>Birthdays Today</span>
 				</div>
-				{orderedPeople.map(person => {
+				{people.map(person => {
 					const hasCollegeShield = person.college_code && person.college_code in COLLEGE_SHIELDS;
 					const collegeYearText = formatCardCollegeYear(person);
 					const hometownText = formatHometown(person);
@@ -126,6 +128,9 @@ export default function BirthdaySection({ people }: { people: Person[] }) {
 						</PersonCardShell>
 					);
 				})}
+				{onLoadMore && <button type="button" className={styles.load_more} onClick={onLoadMore} disabled={isLoading}>
+					{isLoading ? "Loading…" : "Load more birthdays"}
+				</button>}
 			</div>
 			{selectedPerson && (
 				<PersonModal

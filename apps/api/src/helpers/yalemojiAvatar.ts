@@ -1,4 +1,5 @@
-import { Person, YaleMojiAvatar } from "yalies-shared";
+import { QueryTypes, Sequelize } from "sequelize";
+import { Person, YaleMojiAvatar, YALE_COLLEGE } from "yalies-shared";
 
 function isAssetUrl(value: unknown): value is string {
 	if(typeof value !== "string") return false;
@@ -90,12 +91,92 @@ export async function getYaleMojiAvatars(netids: string[]): Promise<Map<string, 
 	return avatars;
 }
 
-// Refresh avatars even for cached search results so newly saved avatars appear.
-// Never mutate cached directory rows or persist an outage as a missing avatar.
-export async function withYaleMojiAvatars(people: Person[]): Promise<Person[]> {
-	const avatars = await getYaleMojiAvatars(people.flatMap(person => person.netid ? [person.netid] : []));
-	return people.map(person => ({
-		...person,
-		yalemoji: person.netid ? avatars.get(person.netid.trim().toLowerCase()) ?? null : null,
-	}));
+export async function withYaleMojiAvatars(people: Person[], sql: Sequelize): Promise<Person[]> {
+	const netids = people.flatMap(person => person.netid ? [person.netid.trim().toLowerCase()] : []);
+	const rows = netids.length ? await sql.query<{ netid: string; avatar: YaleMojiAvatar | null; background_url: string }>(`
+		SELECT saved.netid,
+			CASE WHEN profile.show_yalemoji IS NOT FALSE THEN saved.avatar END AS avatar,
+			saved.avatar->>'background_url' AS background_url
+		FROM yalemoji_avatar AS saved
+		LEFT JOIN user_profile AS profile ON profile.netid = saved.netid
+		WHERE saved.netid = ANY(CAST($netids AS text[]))
+	`, { bind: { netids }, type: QueryTypes.SELECT }) : [];
+	const avatars = new Map(rows.map(row => [row.netid, row]));
+	return people.map(person => {
+		const entry = person.netid ? avatars.get(person.netid.trim().toLowerCase()) : undefined;
+		const avatar = person.user_profile?.show_yalemoji !== false ? entry?.avatar ?? null : null;
+		return {
+			...person,
+			yalemoji: avatar,
+			...(!avatar && entry?.background_url && { yalemoji_background_url: entry.background_url }),
+		};
+	});
+}
+
+const SYNC_INTERVAL_MS = 2 * 60 * 60 * 1000;
+
+export const YALEMOJI_SYNC_SETUP_SQL = `
+	CREATE TABLE IF NOT EXISTS yalemoji_avatar (
+		netid TEXT PRIMARY KEY,
+		avatar JSONB NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS yalemoji_sync (
+		id INTEGER PRIMARY KEY CHECK (id = 1),
+		last_attempt TIMESTAMPTZ
+	);
+	ALTER TABLE yalemoji_sync ADD COLUMN IF NOT EXISTS school TEXT;
+	INSERT INTO yalemoji_sync (id) VALUES (1) ON CONFLICT DO NOTHING;
+`;
+
+// Privacy is read from the current profile. The synced avatar itself stays internal.
+export const YALEMOJI_SEARCH_RANK = Sequelize.literal(`COALESCE((
+	SELECT CASE WHEN profile.show_yalemoji IS FALSE THEN 1 ELSE 0 END
+	FROM yalemoji_avatar AS avatar
+	LEFT JOIN user_profile AS profile ON profile.netid = avatar.netid
+	WHERE avatar.netid = lower(btrim("PersonModel"."netid"))
+), 2)`);
+
+export function startYaleMojiSync(sql: Sequelize) {
+	if(!process.env.YALEMOJI_API_KEY) return;
+	let running = false;
+	const tick = async () => {
+		if(running) return;
+		running = true;
+		try {
+			const synced = await sql.transaction(async transaction => {
+				const [state] = await sql.query<{ id: number }>(`
+					SELECT id FROM yalemoji_sync WHERE id = 1
+					AND (school IS DISTINCT FROM $school OR last_attempt IS NULL OR last_attempt <= now() - INTERVAL '2 hours')
+					FOR UPDATE SKIP LOCKED
+				`, { bind: { school: YALE_COLLEGE }, type: QueryTypes.SELECT, transaction });
+				if(!state) return;
+				await sql.query("UPDATE yalemoji_sync SET school = $school, last_attempt = now() WHERE id = 1",
+					{ bind: { school: YALE_COLLEGE }, transaction });
+				const rows = await sql.query<{ netid: string }>(`
+					SELECT DISTINCT lower(btrim(netid)) AS netid FROM person
+					WHERE school = $school AND lower(btrim(netid)) ~ '^[a-z][a-z0-9]*$' ORDER BY netid
+				`, { bind: { school: YALE_COLLEGE }, type: QueryTypes.SELECT, transaction });
+				const avatars = await getYaleMojiAvatars(rows.map(row => row.netid));
+				if(avatars.size !== rows.length) {
+					console.warn("[Yalemoji] Incomplete directory sync. Retaining the previous snapshot.");
+					return;
+				}
+				const snapshot = [...avatars].flatMap(([netid, avatar]) => avatar ? [{ netid, avatar }] : []);
+				await sql.query("DELETE FROM yalemoji_avatar", { transaction });
+				await sql.query(`
+					INSERT INTO yalemoji_avatar (netid, avatar)
+					SELECT netid, avatar FROM jsonb_to_recordset(CAST($snapshot AS jsonb)) AS item(netid text, avatar jsonb)
+				`, { bind: { snapshot: JSON.stringify(snapshot) }, transaction });
+				return { people: rows.length, avatars: snapshot.length };
+			});
+			if(synced) console.log(`[Yalemoji] Synced ${synced.avatars} avatars across ${synced.people} ${YALE_COLLEGE} directory accounts.`);
+		} catch(error) {
+			console.error("[Yalemoji] Directory sync failed.", error);
+		} finally {
+			running = false;
+		}
+	};
+	void tick();
+	// Check the shared clock so a replacement instance can take over a due sync.
+	setInterval(() => void tick(), SYNC_INTERVAL_MS / 120).unref();
 }

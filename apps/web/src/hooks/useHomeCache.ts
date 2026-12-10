@@ -4,6 +4,8 @@ import type { SearchMode } from "@/components/SearchModeToggle";
 type HomeCache = {
 	people: Person[];
 	birthdayPeople: Person[];
+	birthdayNextPage: number | null;
+	birthdaySeed: number;
 	filters: Record<string, string[]>;
 	query: string;
 	searchMode: SearchMode;

@@ -13,7 +13,7 @@ import { findNameSearchIds, buildInitialsSearch, normalizeInitials, type NameSea
 import { searchProximity, type SearchPerson } from "../searchProximity.js";
 import { buildExcludedFiltersWhere, buildLocationIncludesWhere, parseExcludedFilters, type ExcludedFilters } from "../filterExclusions.js";
 
-import { withYaleMojiAvatars } from "../yalemojiAvatar.js";
+import { withYaleMojiAvatars, YALEMOJI_SEARCH_RANK } from "../yalemojiAvatar.js";
 
 const SEARCH_CACHE_MAX = 150;
 const SEARCH_CACHE_TTL_MS = 60 * 1000; 
@@ -21,10 +21,10 @@ const RANDOM_ORDER_MODULUS = 2147483647;
 const RANDOM_ORDER_MULTIPLIER = 2654435761;
 const searchCache = new Map<string, { data: Person[]; timestamp: number }>();
 
-function getCacheKey(netid: string | undefined, query: string, filters: Record<string, unknown>, excludedFilters: ExcludedFilters, page: number, pageSize: number, randomSeed: number | null, savedOwnerNetid: string | undefined): string {
+function getCacheKey(netid: string | undefined, query: string, filters: Record<string, unknown>, excludedFilters: ExcludedFilters, page: number, pageSize: number, randomSeed: number | null, yalemojiBrowse: boolean, savedOwnerNetid: string | undefined): string {
 	// netid is part of the key because the cached payload embeds per-user state
 	// (liked_by_me, saved_data) — sharing it across users leaks data.
-	return JSON.stringify({ netid, savedOwnerNetid, query, filters, excludedFilters, page, pageSize, randomSeed });
+	return JSON.stringify({ netid, savedOwnerNetid, query, filters, excludedFilters, page, pageSize, randomSeed, yalemojiBrowse });
 }
 
 export function invalidateSearchCache(netid: string) {
@@ -228,7 +228,7 @@ export default class PeopleRouter {
 			const people = await PersonModel.findAll({
 				where: this.buildNameSearchWhere(query),
 				attributes: ["netid", "first_name", "last_name", "image", "college", "year", "school"],
-				order: [...searchProximity(viewer).sqlOrder(PersonModel.sequelize!), ...getSearchOrder(query)],
+				order: [[YALEMOJI_SEARCH_RANK, "ASC"], ...searchProximity(viewer).sqlOrder(PersonModel.sequelize!), ...getSearchOrder(query)],
 				limit,
 			});
 			return people.map((p) => ({
@@ -297,6 +297,7 @@ export default class PeopleRouter {
 		const page = req.body.page ?? 0;
 		const pageSize = req.body.page_size ?? 100;
 		const randomSeed = getRandomSeed(req.body.random_seed);
+		const yalemojiBrowse = !listMatches && !query && randomSeed !== null && req.body.yalemoji_browse === true;
 
 		if(!Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(page * pageSize)
 			|| !Number.isSafeInteger(pageSize) || pageSize > 100 || pageSize < 1) {
@@ -306,7 +307,7 @@ export default class PeopleRouter {
 
 		// Private saves are available only to the login session, not directory API keys.
 		const savedOwnerNetid = !req.headers.authorization && req.isAuthenticated() ? req.netid : undefined;
-		const cacheKey = getCacheKey(req.netid, `${searchMode}:${query}`, filtersRaw, excludedFilters, page, pageSize, randomSeed, savedOwnerNetid);
+		const cacheKey = getCacheKey(req.netid, `${searchMode}:${query}`, filtersRaw, excludedFilters, page, pageSize, randomSeed, yalemojiBrowse, savedOwnerNetid);
 		const cached = searchCache.get(cacheKey);
 		if (!listMatches && cached && Date.now() - cached.timestamp < SEARCH_CACHE_TTL_MS) {
 			// Profile preferences must stay fresh across every viewer's cached searches.
@@ -318,7 +319,7 @@ export default class PeopleRouter {
 				...person,
 				user_profile: person.netid ? profileMap.get(person.netid) : undefined,
 			}));
-			return res.status(200).json(await withYaleMojiAvatars(people));
+			return res.status(200).json(await withYaleMojiAvatars(people, PersonModel.sequelize!));
 		}
 
 		let where: WhereOptions<PersonModel> = {};
@@ -432,13 +433,15 @@ export default class PeopleRouter {
 		let people: PersonModel[];
 		try {
 			let offset = page * pageSize;
-			const viewer = !listMatches && (query || isBirthdaySearch) ? await this.getSearchViewer(req.netid) : null;
+			const rankResults = !yalemojiBrowse && !listMatches && Boolean(query || isBirthdaySearch
+				|| (randomSeed === null && !savedOrder && (Object.keys(filtersRaw).length || Object.keys(excludedFilters).length)));
+			const viewer = rankResults ? await this.getSearchViewer(req.netid) : null;
 			if(query && searchMode === "full_name") {
 				const ids = await findNameSearchIds(PersonModel.sequelize!, query, async (condition, attributes) =>
 					await PersonModel.findAll({
 						where: andWhere(where, condition), attributes, raw: true,
 					}) as unknown as NameSearchCandidate[],
-					viewer,
+					viewer, rankResults ? YALEMOJI_SEARCH_RANK : undefined,
 				);
 				const pageIds = listMatches ? ids.slice(0, MAX_FILTER_LIST_MATCHES + 1) : ids.slice(offset, offset + Number(pageSize));
 				where = andWhere(where, { id: { [Op.in]: pageIds } });
@@ -446,8 +449,16 @@ export default class PeopleRouter {
 					Sequelize.literal(`ARRAY[${pageIds.map(id => PersonModel.sequelize!.escape(id)).join(",")}]::integer[]`),
 					Sequelize.col("id")), "ASC"]] : getInitialsOrder();
 				offset = 0;
-			} else if(!listMatches && (query || isBirthdaySearch)) {
-				searchOrder = [...searchProximity(viewer).sqlOrder(PersonModel.sequelize!), ...(searchOrder ?? getInitialsOrder())];
+			} else if(yalemojiBrowse) {
+				if(!isBirthdaySearch) where = andWhere(where, Sequelize.where(YALEMOJI_SEARCH_RANK, Op.lt, 2));
+				// Shuffle each visibility group once per seed so pagination keeps the same order.
+				searchOrder = [
+					[YALEMOJI_SEARCH_RANK, "ASC"],
+					[Sequelize.literal(`md5(concat(${randomSeed}, ':', id))`), "ASC"],
+					["id", "ASC"],
+				];
+			} else if(rankResults) {
+				searchOrder = [[YALEMOJI_SEARCH_RANK, "ASC"], ...searchProximity(viewer).sqlOrder(PersonModel.sequelize!), ...(searchOrder ?? getInitialsOrder())];
 			}
 			if(listMatches) {
 				const matches = await PersonModel.findAll({
@@ -549,6 +560,6 @@ export default class PeopleRouter {
 		searchCache.set(cacheKey, { data: json, timestamp: Date.now() });
 		pruneCache();
 
-		res.status(200).json(await withYaleMojiAvatars(json));
+		res.status(200).json(await withYaleMojiAvatars(json, PersonModel.sequelize!));
 	};
 };

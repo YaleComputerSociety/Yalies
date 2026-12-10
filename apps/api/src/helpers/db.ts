@@ -15,6 +15,8 @@ import DataChangeRequestModel from "./models/DataChangeRequestModel.js";
 import { NOTIFICATION_SCHEMA_SQL } from "./notifications.js";
 import { NAME_SEARCH_SETUP_SQL } from "./nameSearch.js";
 
+import { YALEMOJI_SYNC_SETUP_SQL } from "./yalemojiAvatar.js";
+
 export const SEQUELIZE_DEFINITION_OPTIONS = {
 	paranoid: false,
 	createdAt: false,
@@ -88,6 +90,7 @@ export default class DB {
 				);
 			`);
 			await this.#sql.query(RECENTS_SETUP_SQL);
+			await this.#sql.transaction(transaction => this.#sql.query(YALEMOJI_SYNC_SETUP_SQL, { transaction }));
 			await this.#sql.query(DISCOVERY_SETUP_SQL);
 			await this.#sql.query(`
 				ALTER TABLE user_profile

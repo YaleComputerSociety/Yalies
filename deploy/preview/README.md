@@ -15,6 +15,10 @@ From the repository root:
 PREVIEW_ENV_FILE=/absolute/path/to/private-preview.json npm run preview -w yalies-web
 ```
 
+Set `PREVIEW_YALEMOJI_SECRET=yalemoji-yalies-api-key:latest` to enable the
+Yalemoji sync using the existing Secret Manager reference. The preview keeps one
+instance running so the sync can run between requests.
+
 The script validates the database host against `yalies-sql-dev`, uploads only the
 application sources, builds both applications, and updates only the preview
 service. It does not run either production deployment script or push Git commits.
