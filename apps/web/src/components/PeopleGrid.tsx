@@ -4,9 +4,9 @@ import { Person } from "yalies-shared";
 import styles from "./peoplegrid.module.scss";
 import PersonModal from "./PersonModal";
 import CardContactActions from "./CardContactActions";
-import PersonCardShell from "./PersonCardShell";
+import PersonCardShell, { BirthdayChip } from "./PersonCardShell";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCake, faGraduationCap, faHouse, faUsers } from "@fortawesome/free-solid-svg-icons";
+import { faGraduationCap, faHouse, faUsers } from "@fortawesome/free-solid-svg-icons";
 import InfiniteScroll from "react-infinite-scroll-component";
 import { COLLEGE_SHIELDS } from "@/consts";
 import SaveToListButton from "./SaveToListButton";
@@ -29,25 +29,12 @@ function LoadingIcon() {
 	);
 }
 
-function formatBirthday(person: Person) {
-	if(!person.birth_month || !person.birth_day) return "";
-	return new Date(2000, person.birth_month - 1, person.birth_day).toLocaleDateString("en-US", {
-		month: "short",
-		day: "numeric",
-	});
-}
-
 function formatHometown(person: Person) {
 	if(!person.address) return "";
 	return person.address
 		.replace(/\s+\d{5}(?:-\d{4})?\b/g, "")
 		.replace(/[,\s]+$/, "")
 		.trim();
-}
-
-function isBirthdayToday(person: Person) {
-	const today = new Date();
-	return person.birth_month === today.getMonth() + 1 && person.birth_day === today.getDate();
 }
 
 export default function PeopleGrid({
@@ -90,8 +77,6 @@ export default function PeopleGrid({
 
 		const collegeYearText = formatCardCollegeYear(person);
 		const hometownText = formatHometown(person);
-		const birthdayText = formatBirthday(person);
-		const birthdayToday = isBirthdayToday(person);
 
 		const detailRows = [
 			collegeYearText && (
@@ -116,12 +101,7 @@ export default function PeopleGrid({
 					<span>{hometownText}</span>
 				</div>
 			),
-			birthdayText && (
-				<div key="birthday" className={`${styles.row} ${birthdayToday ? styles.birthday_today : ""}`}>
-					<FontAwesomeIcon icon={faCake} />
-					<span>{birthdayText}</span>
-				</div>
-			),
+			<BirthdayChip key="birthday" person={person} />,
 		];
 
 

@@ -5,7 +5,6 @@ import { usePathname } from "next/navigation";
 import Navbar, { type NavbarProps } from "./Navbar";
 import ProfileSetupProvider from "./ProfileSetupProvider";
 import Topbar from "./Topbar";
-import YaleMojiBanner from "./YaleMojiBanner";
 import { getProfile } from "@/hooks/useProfileCache";
 import { subscribeYaleMojiMissing } from "@/hooks/yalemojiCache";
 
@@ -78,7 +77,6 @@ export default function NavigationShell({ children }: { children: React.ReactNod
 			<NavbarContentContext.Provider value={register}>
 				<ProfileSetupProvider isAuthenticated={isAuthenticated}>
 					{showNavbar && <Topbar>
-						<YaleMojiBanner visible={viewerMissingYaleMoji} />
 						<Navbar {...navbarProps} isAuthenticated={isAuthenticated} />
 					</Topbar>}
 					{children}

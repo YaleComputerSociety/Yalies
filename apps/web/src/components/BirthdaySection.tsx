@@ -6,27 +6,20 @@ import styles from "./birthdaysection.module.scss";
 import gridStyles from "./peoplegrid.module.scss";
 import PersonModal from "./PersonModal";
 import CardContactActions from "./CardContactActions";
-import PersonCardShell from "./PersonCardShell";
+import PersonCardShell, { BirthdayChip } from "./PersonCardShell";
 import SaveToListButton from "./SaveToListButton";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCake, faGraduationCap, faHouse } from "@fortawesome/free-solid-svg-icons";
 import { COLLEGE_SHIELDS } from "@/consts";
 import { formatCardCollegeYear, formatCardMajor } from "@/helpers/cardLabels";
 import MajorIcon from "./MajorIcon";
+import YaleMojiLink from "./YaleMojiLink";
 import { getMajorIconKind } from "@/helpers/majorIconKind";
 
 function CollegeIcon({ collegeCode }: { collegeCode: string }) {
 	const shield = COLLEGE_SHIELDS[collegeCode];
 	if (!shield) return null;
 	return <img src={shield} alt={collegeCode} className={gridStyles.college_shield} />;
-}
-
-function formatBirthday(person: Person) {
-	if (!person.birth_month || !person.birth_day) return "";
-	return new Date(2000, person.birth_month - 1, person.birth_day).toLocaleDateString("en-US", {
-		month: "short",
-		day: "numeric",
-	});
 }
 
 function formatHometown(person: Person) {
@@ -37,19 +30,15 @@ function formatHometown(person: Person) {
 		.trim();
 }
 
-function isBirthdayToday(person: Person) {
-	const today = new Date();
-	return person.birth_month === today.getMonth() + 1 && person.birth_day === today.getDate();
-}
-
-export default function BirthdaySection({ people, onLoadMore, isLoading }: {
+export default function BirthdaySection({ people, hasHiddenPeople, onLoadMore, isLoading }: {
 	people: Person[];
+	hasHiddenPeople: boolean;
 	onLoadMore?: () => void;
 	isLoading: boolean;
 }) {
 	const [selectedPerson, setSelectedPerson] = useState<Person | null>(null);
 
-	if (people.length === 0) return null;
+	if (people.length === 0 && !hasHiddenPeople) return null;
 
 	return (
 		<>
@@ -62,8 +51,6 @@ export default function BirthdaySection({ people, onLoadMore, isLoading }: {
 					const hasCollegeShield = person.college_code && person.college_code in COLLEGE_SHIELDS;
 					const collegeYearText = formatCardCollegeYear(person);
 					const hometownText = formatHometown(person);
-					const birthdayText = formatBirthday(person);
-					const birthdayToday = isBirthdayToday(person);
 
 					const detailRows = [
 						collegeYearText && (
@@ -88,12 +75,7 @@ export default function BirthdaySection({ people, onLoadMore, isLoading }: {
 								<span>{hometownText}</span>
 							</div>
 						),
-						birthdayText && (
-							<div key="birthday" className={`${gridStyles.row} ${birthdayToday ? gridStyles.birthday_today : ""}`}>
-								<FontAwesomeIcon icon={faCake} />
-								<span>{birthdayText}</span>
-							</div>
-						),
+						<BirthdayChip key="birthday" person={person} />,
 					];
 
 
@@ -128,6 +110,16 @@ export default function BirthdaySection({ people, onLoadMore, isLoading }: {
 						</PersonCardShell>
 					);
 				})}
+				{hasHiddenPeople && (
+					<div className={styles.preview}>
+						<div className={styles.card_stack} aria-hidden="true"><span /></div>
+						<div className={styles.preview_content}>
+							<h3>See all birthdays today</h3>
+							<YaleMojiLink className={styles.create_link} href="https://yalemoji.com/create"
+								target="_blank" rel="noopener noreferrer">Create your Yalemoji</YaleMojiLink>
+						</div>
+					</div>
+				)}
 				{onLoadMore && <button type="button" className={styles.load_more} onClick={onLoadMore} disabled={isLoading}>
 					{isLoading ? "Loading…" : "Load more birthdays"}
 				</button>}

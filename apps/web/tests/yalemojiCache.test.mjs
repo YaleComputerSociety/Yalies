@@ -201,7 +201,7 @@ test("cached lookups wait for page load before starting the five-second delay", 
 	assert.equal(env.calls.length, 1);
 });
 
-test("the banner starts hidden even with cached absence and opens only after confirmed absence", async () => {
+test("missing status is false until the server confirms absence", async () => {
 	const env = setup({ cached: null });
 	env.respond({ netid: "abc123", yalemoji: null });
 	let visible;
@@ -212,7 +212,7 @@ test("the banner starts hidden even with cached absence and opens only after con
 	assert.equal(env.calls.length, 1);
 });
 
-test("failures, incomplete results and another user's results cannot open the banner", async () => {
+test("failures, incomplete results and another user's results cannot confirm absence", async () => {
 	for(const scenario of ["offline", "unavailable", "incomplete", "malformed", "other-user", "avatar"]) {
 		const env = setup({ cached: null });
 		if(scenario === "offline") env.fail();
@@ -229,7 +229,7 @@ test("failures, incomplete results and another user's results cannot open the ba
 	}
 });
 
-test("a visit hides the banner until a new API response confirms no avatar", async () => {
+test("a visit preserves confirmed absence while waiting for a refresh", async () => {
 	const env = setup();
 	env.respond({ netid: "abc123", yalemoji: null });
 	let visible;
@@ -237,22 +237,22 @@ test("a visit hides the banner until a new API response confirms no avatar", asy
 	await env.tick();
 	assert.equal(visible, true);
 	env.api.markYaleMojiVisit();
-	assert.equal(visible, false);
+	assert.equal(visible, true);
 	await env.tick(600000);
-	assert.equal(visible, false);
+	assert.equal(visible, true);
 	assert.equal(env.calls.length, 1);
-	// Navigation cannot reuse the previous missing-avatar result.
+	// Navigation preserves the confirmed status while the editor is open.
 	unsubscribe();
 	env.api.subscribeYaleMojiMissing("abc123", value => { visible = value; });
-	assert.equal(visible, false);
+	assert.equal(visible, true);
 	env.window.emit("focus");
-	assert.equal(visible, false);
+	assert.equal(visible, true);
 	await env.tick();
 	assert.equal(env.calls.length, 2);
 	assert.equal(visible, true);
 });
 
-test("a failed lookup after a visit keeps the banner hidden", async () => {
+test("a failed refresh preserves confirmed absence", async () => {
 	const env = setup();
 	env.respond({ netid: "abc123", yalemoji: null });
 	let visible;
@@ -262,7 +262,7 @@ test("a failed lookup after a visit keeps the banner hidden", async () => {
 	env.status(503);
 	env.window.emit("focus");
 	await env.tick(600000);
-	assert.equal(visible, false);
+	assert.equal(visible, true);
 	assert.equal(env.calls.length, 2);
 });
 
@@ -278,7 +278,7 @@ test("a reload waits for fresh confirmation and ignores old snooze timestamps", 
 	assert.equal(visible, true);
 });
 
-test("finding an avatar on return keeps the banner hidden", async () => {
+test("finding an avatar on return clears the missing status", async () => {
 	const env = setup();
 	env.respond({ netid: "abc123", yalemoji: null });
 	let visible;
@@ -293,7 +293,7 @@ test("finding an avatar on return keeps the banner hidden", async () => {
 	assert.equal(visible, false);
 });
 
-test("cross-tab avatar updates hide the banner and cached absence cannot reopen it", async () => {
+test("cross-tab avatar updates clear the missing status and cached absence cannot restore it", async () => {
 	const env = setup();
 	env.respond({ netid: "abc123", yalemoji: null });
 	let visible;
@@ -317,7 +317,7 @@ test("visit and confirmation behavior works when storage is disabled", async () 
 	await env.tick();
 	assert.equal(visible, true);
 	env.api.markYaleMojiVisit();
-	assert.equal(visible, false);
+	assert.equal(visible, true);
 	env.window.emit("focus");
 	await env.tick();
 	assert.equal(visible, true);

@@ -36,7 +36,7 @@
 		position: relative;
 		isolation: isolate;
 
-		&:hover:not(:has(.yalemoji_button:hover, .yalemoji_default_button:hover)):not([data-yalemoji-expanded="true"]) {
+		&:hover:not(:has(.yalemoji_button:hover, .yalemoji_default_button:hover, .birthday_today:hover)):not([data-yalemoji-expanded="true"]) {
 			transform: translateY(-2px);
 			box-shadow: shared.$shadow-lg;
 		}
@@ -165,12 +165,26 @@
 						width: fit-content;
 						border-radius: 4px;
 						padding: 2px 6px;
-						background: linear-gradient(90deg, rgba(45, 142, 232, 0.18), rgba(255, 198, 61, 0.22), rgba(238, 94, 132, 0.16));
-						color: shared.$foreground-color;
+						background: shared.$birthday-gradient-front, shared.$birthday-gradient-middle, shared.$birthday-gradient-back;
+						color: #fff;
+						font-family: inherit;
 						font-weight: 400;
+						border: 0;
+						cursor: pointer;
+						transition: transform 150ms ease;
+
+						&:focus-visible {
+							outline: 2px solid shared.$accent-color;
+							outline-offset: 2px;
+						}
+
+						@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+							&:hover { transform: translateY(-2px); }
+							&:active { transform: none; }
+						}
 
 						svg {
-							color: shared.$accent-color;
+							color: inherit;
 							opacity: 1;
 						}
 					}
@@ -641,4 +655,51 @@
 	.person::after {
 		transition: none;
 	}
+}
+
+
+.birthday_confetti {
+	position: absolute;
+	inset: 0;
+	z-index: 3;
+	overflow: hidden;
+	border-radius: var(--person-card-radius);
+	pointer-events: none;
+
+	span {
+		position: absolute;
+		width: 6px;
+		height: 4px;
+		border-radius: 1px;
+		background: shared.$birthday-back-pink;
+		animation: birthday_confetti 1600ms both;
+
+		&:nth-child(4n + 2) { background: shared.$birthday-back-purple; }
+		&:nth-child(4n + 3) { background: shared.$birthday-front-pink; }
+		&:nth-child(4n) { background: shared.$birthday-front-purple; }
+		&:nth-child(3n) { width: 4px; }
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		visibility: hidden;
+	}
+}
+
+@keyframes birthday_confetti {
+	0% {
+		transform: translate(0, 0) rotate(0);
+		animation-timing-function: ease-out;
+	}
+
+	27% {
+		transform: translate(var(--burst-x), var(--burst-y)) rotate(var(--burst-spin));
+		animation-timing-function: ease-in;
+	}
+
+	68%, 82%, 100% {
+		transform: translate(var(--landing-x), var(--landing-y)) rotate(var(--spin));
+	}
+
+	0%, 82% { opacity: 1; }
+	100% { opacity: 0; }
 }

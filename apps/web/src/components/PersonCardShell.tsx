@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useId, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { faCake } from "@fortawesome/free-solid-svg-icons";
 import { type Person } from "yalies-shared";
 import CardYaleMoji from "./CardYaleMoji";
 import { getExpandedYaleMoji, setExpandedYaleMoji, subscribeExpandedYaleMoji } from "@/hooks/expandedYaleMoji";
@@ -52,4 +55,73 @@ export default function PersonCardShell({ person, onOpen, children, notePreview,
 			<span>{notePreview}</span>
 		</button>
 	</div>;
+}
+
+type Burst = {
+	id: number;
+	card: HTMLElement;
+	particles: CSSProperties[];
+};
+
+export function BirthdayChip({ person }: { person: Pick<Person, "birth_month" | "birth_day"> }) {
+	const [burst, setBurst] = useState<Burst | null>(null);
+	const { birth_day: day, birth_month: month } = person;
+	if(!month || !day) return null;
+
+	const date = new Date(2000, month - 1, day).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+	const today = new Date();
+	const content = <><FontAwesomeIcon icon={faCake} /><span>{date}</span></>;
+	if(month !== today.getMonth() + 1 || day !== today.getDate()) {
+		return <div className={styles.row}>{content}</div>;
+	}
+
+	const celebrate = (event: MouseEvent<HTMLButtonElement>) => {
+		event.stopPropagation();
+		const button = event.currentTarget;
+		const card = button.closest<HTMLElement>(`.${styles.person}`);
+		if(!card || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+		const cardBounds = card.getBoundingClientRect();
+		const buttonBounds = button.getBoundingClientRect();
+		const x = buttonBounds.left - cardBounds.left + buttonBounds.width / 2;
+		const y = buttonBounds.top - cardBounds.top + buttonBounds.height / 2;
+		const particleCount = 40;
+		const particles = Array.from({ length: particleCount }, (_, index) => {
+			const angle = (0.10 + 0.80 * (index + Math.random()) / particleCount) * Math.PI;
+			const direction = Math.cos(angle);
+			const horizontalRoom = direction < 0 ? x - 9 : cardBounds.width - x - 9;
+			const spread = 0.45 + Math.random() * 0.55;
+			const burstX = direction * Math.max(horizontalRoom, 0) * spread;
+			const rise = Math.min(Math.max(y - 7, 1), (36 + Math.sin(angle) * 88) * spread);
+			const drift = (Math.random() - 0.5) * 24;
+			const landingX = Math.max(8, Math.min(cardBounds.width - 8, x + burstX + drift));
+			const spinDirection = Math.random() < 0.5 ? -1 : 1;
+			const landingY = cardBounds.height - 11 - Math.random() * 8;
+			return {
+				left: x,
+				top: y,
+				"--burst-x": `${burstX}px`,
+				"--burst-y": `${-rise}px`,
+				"--landing-x": `${landingX - x}px`,
+				"--burst-spin": `${spinDirection * (45 + Math.random() * 100)}deg`,
+				"--landing-y": `${landingY - y}px`,
+				"--spin": `${spinDirection * (300 + Math.random() * 420)}deg`,
+			} as CSSProperties;
+		});
+		setBurst(previous => ({ id: (previous?.id ?? 0) + 1, card, particles }));
+	};
+
+	return <>
+		<button type="button" className={`${styles.row} ${styles.birthday_today}`}
+			aria-label={`Celebrate today's birthday, ${date}`} onClick={celebrate}>
+			{content}
+		</button>
+		{burst && createPortal(
+			<div key={burst.id} className={styles.birthday_confetti} aria-hidden="true"
+				onAnimationEnd={() => setBurst(current => current === burst ? null : current)}>
+				{burst.particles.map((style, index) => <span key={index} style={style} />)}
+			</div>,
+			burst.card,
+		)}
+	</>;
 }

@@ -49,7 +49,7 @@ function filtersAreDefaultBrowse(filters: Record<string, string[]> | null) {
 }
 
 export default function HomePage() {
-	const { isAuthenticated, setAuthenticated } = useSession();
+	const { isAuthenticated, setAuthenticated, viewerMissingYaleMoji } = useSession();
 	const homeCache = getHomeCache();
 
 	const [isUnauthenticated, setUnauthenticated] = useState(false);
@@ -335,6 +335,10 @@ export default function HomePage() {
 		? <AddAllToListButton key={listMatchRequest} netids={activeListMatches?.netids ?? null} />
 		: null;
 
+	const visibleBirthdays = viewerMissingYaleMoji
+		? birthdayPeople.filter(person => person.yalemoji?.png_url || person.yalemoji_background_url)
+		: birthdayPeople;
+	const hasHiddenBirthdays = visibleBirthdays.length < birthdayPeople.length;
 	const showBirthdays = filtersAreDefault && query.length === 0 && birthdayPeople.length > 0;
 
 	const onQueryChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -368,7 +372,7 @@ export default function HomePage() {
 	};
 
 	const onFeelingLucky = () => {
-		const candidates = people.length > 0 ? people : birthdayPeople;
+		const candidates = people.length > 0 ? people : visibleBirthdays;
 		if(candidates.length === 0) return;
 		const person = candidates[Math.floor(Math.random() * candidates.length)];
 		if(person) setLuckyPerson(person);
@@ -526,9 +530,10 @@ export default function HomePage() {
 				</div>
 			)}
 			{showBirthdays && <BirthdaySection
-				people={birthdayPeople}
+				people={visibleBirthdays}
+				hasHiddenPeople={hasHiddenBirthdays}
 				isLoading={isLoadingBirthdays}
-				onLoadMore={birthdayNextPage === null ? undefined : () => void getTodaysBirthdays(birthdayNextPage)}
+				onLoadMore={hasHiddenBirthdays || birthdayNextPage === null ? undefined : () => void getTodaysBirthdays(birthdayNextPage)}
 			/>}
 			<PeopleGrid
 				people={people}

@@ -73,12 +73,6 @@ function refreshOnReturn() {
 
 export function markYaleMojiVisit() {
 	returningFromYaleMoji = true;
-	entries.forEach(entry => {
-		// A visit invalidates the previous missing-avatar result. Only a new
-		// successful API response can make the banner eligible again.
-		entry.confirmed = false;
-		entry.listeners.forEach(listener => listener(entry.avatar));
-	});
 	try {
 		window.sessionStorage.setItem(RETURN_KEY, "true");
 	} catch { /* The in-memory flag covers new-tab visits. */ }

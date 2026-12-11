@@ -13,6 +13,13 @@ $selection-color: #2563eb;
 $destructive-color: #dc2626;
 $border-color: var(--color-border);
 $muted-color: var(--color-muted);
+$birthday-front-pink: #96314f;
+$birthday-front-purple: #593175;
+$birthday-back-pink: #c65375;
+$birthday-back-purple: #8651a1;
+$birthday-gradient-front: linear-gradient(115deg, rgba($birthday-front-pink, 0.42), rgba($birthday-front-purple, 0.42));
+$birthday-gradient-middle: linear-gradient(115deg, rgb(201 100 145 / 36%), rgb(116 68 160 / 36%));
+$birthday-gradient-back: linear-gradient(115deg, rgba($birthday-back-pink, 0.38), rgba($birthday-back-purple, 0.38));
 
 $chip-primary-color-fg: var(--color-chip-primary-fg);
 $chip-primary-color-bg: var(--color-chip-primary-bg);
