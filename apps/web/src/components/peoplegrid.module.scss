@@ -146,10 +146,12 @@
 						&[data-major-icon="planet"] { --major-color: var(--major-planet); }
 						&[data-major-icon="brain"] { --major-color: var(--major-brain); }
 						&[data-major-icon="dna"] { --major-color: var(--major-dna); }
-						&[data-major-icon="flask"] { --major-color: var(--major-flask); }
-						&[data-major-icon="government"] { --major-color: var(--major-government); }
-						&[data-major-icon="briefcase"] { --major-color: var(--major-briefcase); }
-						&[data-major-icon="calculator"] { --major-color: var(--major-chart); }
+						&[data-major-icon="tree"],
+						&[data-major-icon="line"],
+						&[data-major-icon="flask"] { --major-color: var(--major-green); }
+						&[data-major-icon="globe"],
+						&[data-major-icon="government"] { --major-color: var(--major-gold); }
+						&[data-major-icon="bars"] { --major-color: var(--major-chart); }
 						&[data-major-icon="drafting"] { --major-color: var(--major-drafting); }
 						&[data-major-icon="book"] { --major-color: var(--major-book); }
 
@@ -402,6 +404,10 @@
 	height: 25px;
 }
 
+@keyframes reveal_yalemoji {
+	from { opacity: 0; transform: scale(0.92); }
+}
+
 .yalemoji {
 	width: 64px;
 	height: 64px;
@@ -411,6 +417,15 @@
 	pointer-events: none;
 	object-fit: contain;
 
+	&:not([data-loaded]) {
+		opacity: 0;
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		&[data-loaded] {
+			animation: reveal_yalemoji 200ms cubic-bezier(0.2, 0.75, 0.25, 1);
+		}
+	}
 }
 
 .yalemoji_default {
@@ -478,6 +493,20 @@
 	width: 35px;
 	height: 28px;
 	stroke: shared.$accent-color;
+}
+
+.yalemoji_viewport,
+.yalemoji_status_icon,
+.yalemoji_default {
+	scale: 0.75;
+	transform-origin: bottom right;
+}
+
+.person[data-yalemoji-expanded="true"] {
+	.yalemoji_viewport,
+	.yalemoji_status_icon {
+		transform-origin: center;
+	}
 }
 
 .yalemoji_status_eyes {
@@ -702,4 +731,15 @@
 
 	0%, 82% { opacity: 1; }
 	100% { opacity: 0; }
+}
+
+@keyframes reveal_card {
+	from { opacity: 0; translate: 0 7px; }
+	to { opacity: 1; translate: 0 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.person[data-reveal] {
+		animation: reveal_card 220ms cubic-bezier(0.2, 0.75, 0.25, 1) backwards;
+	}
 }

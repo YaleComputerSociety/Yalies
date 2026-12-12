@@ -1,7 +1,7 @@
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 import {
-	faBatteryHalf, faBook, faBrain, faBriefcase, faChartLine,
+	faBatteryHalf, faBook, faBrain, faChartColumn, faChartLine, faGlobe, faTree,
 	faLaptop, faDna, faDraftingCompass, faFlask, faLandmark,
 } from "@fortawesome/free-solid-svg-icons";
 import { getMajorIconKind, type MajorIconKind } from "@/helpers/majorIconKind";
@@ -11,9 +11,11 @@ const icons: Record<Exclude<MajorIconKind, "planet">, IconDefinition> = {
 	flask: faFlask,
 	brain: faBrain,
 	dna: faDna,
-	calculator: faChartLine,
+	bars: faChartColumn,
+	line: faChartLine,
+	tree: faTree,
+	globe: faGlobe,
 	battery: faBatteryHalf,
-	briefcase: faBriefcase,
 	government: faLandmark,
 	drafting: faDraftingCompass,
 	book: faBook,

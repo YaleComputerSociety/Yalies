@@ -1,5 +1,5 @@
-import { ACCOUNT_SETUP_MIN_POINTS } from "yalies-shared";
-import { QueryTypes } from "sequelize";
+import { discoveryFieldsCompleted } from "yalies-shared";
+import { getDiscoveryStats } from "../discoveryStats.js";
 import express, { Request, Response } from "express";
 import multer from "multer";
 import { Storage } from "@google-cloud/storage";
@@ -186,20 +186,14 @@ export default class UserProfileRouter {
 	getMyDiscoveryStats = async (req: Request, res: Response) => {
 		res.set("Cache-Control", "no-store");
 		try {
-			const setup = await getAccountSetup(req.netid);
-			if(!setup) return res.status(503).json({ error: "Could not check account setup. Please try again." });
-			if(setup.points < ACCOUNT_SETUP_MIN_POINTS) {
+			const [avatar, discovery] = await Promise.all([
+				getYaleMojiAvatar(req.netid), DiscoveryProfileModel.findByPk(req.netid),
+			]);
+			if(avatar === undefined) return res.status(503).json({ error: "Could not check your Yalemoji. Please try again." });
+			if(!avatar || discoveryFieldsCompleted(discovery?.toPrivateObject()) < 2) {
 				return res.status(403).json({ error: "Finish your profile to unlock discovery insights.", code: "discovery_profile_required" });
 			}
-			// Only the session owner's NetID is ever searched. Return a count,
-			// never the identities, queries, or results of other searchers.
-			const [stats] = await DiscoveryProfileModel.sequelize!.query<{ searches_this_week: string }>(`
-				SELECT COUNT(*) AS searches_this_week FROM recents
-				WHERE results @> ARRAY[CAST($netid AS TEXT)]
-				AND timestamp >= NOW() - INTERVAL '7 days'
-				AND LOWER(netid) <> LOWER(CAST($netid AS TEXT))
-			`, { bind: { netid: req.netid }, type: QueryTypes.SELECT });
-			return res.status(200).json({ searches_this_week: Number(stats.searches_this_week) });
+			return res.status(200).json(await getDiscoveryStats(DiscoveryProfileModel.sequelize!, req.netid));
 		} catch(error) {
 			console.error("Error fetching discovery stats", error);
 			return res.status(500).json({ error: "Could not load discovery stats." });
@@ -312,6 +306,10 @@ export default class UserProfileRouter {
 		if(!photoType || !photoType.signature(req.file.buffer)) {
 			return res.status(415).json({ error: "The uploaded file is not a valid JPEG, PNG, or WebP image." });
 		}
+
+		const avatar = await getYaleMojiAvatar(req.netid);
+		if(avatar === undefined) return res.status(503).json({ error: "Could not check your Yalemoji. Please try again." });
+		if(!avatar) return res.status(403).json({ error: "Create your Yalemoji before requesting a photo change." });
 
 		const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "yalies-photo-"));
 		const newPhotoPath = path.join(tmpDir, "new.jpg");

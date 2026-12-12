@@ -6,6 +6,7 @@ type HomeCache = {
 	birthdayPeople: Person[];
 	birthdayNextPage: number | null;
 	birthdaySeed: number;
+	hasHiddenBirthdays: boolean;
 	filters: Record<string, string[]>;
 	query: string;
 	searchMode: SearchMode;

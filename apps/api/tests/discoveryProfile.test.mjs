@@ -8,6 +8,7 @@ import { parseDiscoveryUpdate, DISCOVERY_SETUP_SQL } from "../build/helpers/disc
 import DiscoveryProfileModel from "../build/helpers/models/DiscoveryProfileModel.js";
 import UserProfileModel from "../build/helpers/models/UserProfileModel.js";
 import UserProfileRouter from "../build/helpers/routes/userProfileRouter.js";
+import { summarizeDiscovery } from "../build/helpers/discoveryStats.js";
 import { RECENTS_SETUP_SQL } from "../build/helpers/db.js";
 
 const sql = new Sequelize("postgres://test:test@localhost/test", { logging: false });
@@ -61,7 +62,8 @@ test("partial upserts preserve saved fields and always use the session NetID", a
   assert.equal(upsert.mock.callCount(), 3);
 });
 
-test("stats never query recents for incomplete profiles, regardless of client-supplied fields or NetID", async () => {
+test("stats never query recents for incomplete profiles, regardless of client-supplied fields or NetID", async t => {
+  mockAvatar(t);
   const router = new UserProfileRouter();
   mock.method(UserProfileModel, "findByPk", async () => UserProfileModel.build({ show_yalemoji: false }));
   const find = mock.method(DiscoveryProfileModel, "findByPk", async () => null);
@@ -80,15 +82,67 @@ test("stats never query recents for incomplete profiles, regardless of client-su
   assert.equal(query.mock.callCount(), 0);
 });
 
-test("unlocked stats bind only the owner and return an aggregate", async () => {
+function mockAvatar(t, exists = true) {
+  const key = process.env.YALEMOJI_API_KEY;
+  process.env.YALEMOJI_API_KEY = "test-key";
+  t.after(() => {
+    if(key === undefined) delete process.env.YALEMOJI_API_KEY;
+    else process.env.YALEMOJI_API_KEY = key;
+  });
+  const url = "https://example.org/avatar.png";
+  mock.method(globalThis, "fetch", async () => exists
+    ? Response.json({ avatar: { version: 1, png_url: url, svg_url: url, background_url: url } })
+    : new Response(null, { status: 404 }));
+}
+
+test("a completed profile without a Yalemoji cannot query discovery stats", async t => {
+  mockAvatar(t, false);
+  mock.method(UserProfileModel, "findByPk", async () => null);
+  mock.method(DiscoveryProfileModel, "findByPk", async () => DiscoveryProfileModel.build({ gender: "Female", sexuality: "Bi", religion: "None", race: ["Asian"] }));
+  const query = mock.method(sql, "query", async () => []);
+  const res = response();
+  await new UserProfileRouter().getMyDiscoveryStats({ netid: "me1" }, res);
+  assert.equal(res.code, 403);
+  assert.equal(query.mock.callCount(), 0);
+});
+
+test("unlocked stats bind only the owner and return an aggregate", async t => {
+  mockAvatar(t);
   mock.method(UserProfileModel, "findByPk", async () => null);
   mock.method(DiscoveryProfileModel, "findByPk", async () => DiscoveryProfileModel.build({ gender: "Female", sexuality: "Bi", race: ["Asian"] }));
-  const query = mock.method(sql, "query", async () => [{ searches_this_week: "5", netid: "secret" }]);
+  const query = mock.method(sql, "query", async () => [2, 1, 1, 1].map(appearances => ({ appearances, netid: "secret", year: 2028, college: "Berkeley College" })));
   const res = response();
   await new UserProfileRouter().getMyDiscoveryStats({ netid: "me1", query: { netid: "victim" } }, res);
   assert.equal(res.code, 200);
-  assert.deepEqual(res.body, { searches_this_week: 5 });
-  assert.deepEqual(query.mock.calls[0].arguments[1].bind, { netid: "me1" });
+  assert.deepEqual(res.body, { searches_this_week: 5, unique_searchers: 4 });
+  assert.deepEqual(query.mock.calls[0].arguments[1].bind.netid, "me1");
+});
+
+test("five unique searchers unlock separate class and college denominators", () => {
+  const rows = [
+    { appearances: 4, year: 2027, college: "Berkeley College" },
+    { appearances: 1, year: 2027, college: "Morse College" },
+    { appearances: 1, year: 2030, college: "Morse College" },
+    { appearances: 1, year: 2026, college: "Morse College" },
+    { appearances: 2, year: 2031, college: null },
+  ];
+  assert.deepEqual(summarizeDiscovery([]), { searches_this_week: 0, unique_searchers: 0 });
+  assert.deepEqual(summarizeDiscovery(rows.slice(0, 4)), { searches_this_week: 7, unique_searchers: 4 });
+  const stats = summarizeDiscovery(rows, new Date("2027-06-01T03:59:59Z"));
+  assert.equal(stats.unique_searchers, 5);
+  assert.equal(stats.searches_this_week, 9);
+  assert.deepEqual(stats.top_college, { name: "Berkeley College", percentage: 44 });
+  assert.deepEqual(stats.by_class_year, [
+    { year: 2027, percentage: 67 }, { year: 2028, percentage: 0 },
+    { year: 2029, percentage: 0 }, { year: 2030, percentage: 33 },
+  ]);
+});
+
+test("class years roll over after May in New Haven and handle no eligible searchers", () => {
+  const rows = Array(5).fill({ appearances: 1, year: 2027, college: null });
+  const stats = summarizeDiscovery(rows, new Date("2027-06-01T04:00:00Z"));
+  assert.deepEqual(stats.by_class_year, [2028, 2029, 2030, 2031].map(year => ({ year, percentage: 0 })));
+  assert.equal(stats.top_college, undefined);
 });
 
 test("discovery endpoints reject anonymous and API-key-only requests", async () => {
@@ -110,7 +164,8 @@ test("discovery endpoints reject anonymous and API-key-only requests", async () 
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
 
-test("PostgreSQL enforces sticky choices and counts only the owner's appearances in the last seven days", { skip: !process.env.DISCOVERY_TEST_DATABASE_URL }, async () => {
+test("PostgreSQL enforces sticky choices and counts only the owner's appearances in the last seven days", { skip: !process.env.DISCOVERY_TEST_DATABASE_URL }, async t => {
+  mockAvatar(t);
   const schema = `discovery_test_${randomBytes(8).toString("hex")}`;
   const admin = new Sequelize(process.env.DISCOVERY_TEST_DATABASE_URL, { logging: false });
   await admin.query(`CREATE SCHEMA ${schema}`);
@@ -139,7 +194,7 @@ test("PostgreSQL enforces sticky choices and counts only the owner's appearances
       description TEXT, interests TEXT[], linkedin_url VARCHAR(255), instagram_url VARCHAR(255),
       classes TEXT[], updated_at TIMESTAMP
     )`);
-    await UserProfileModel.create({ netid: "owner", show_yalemoji: false });
+    await UserProfileModel.create({ netid: "owner1", show_yalemoji: false });
     assert.deepEqual((await DiscoveryProfileModel.findByPk("legacy1")).toPrivateObject(), { gender: "Female", sexuality: "Bi", religion: "Other", race: ["Latino"] });
     for(const netid of ["legacy3", "legacy4"]) assert.equal((await DiscoveryProfileModel.findByPk(netid)).religion, "Other");
     for(const netid of ["legacy5", "legacy6"]) assert.equal((await DiscoveryProfileModel.findByPk(netid)).religion, "None");
@@ -150,25 +205,32 @@ test("PostgreSQL enforces sticky choices and counts only the owner's appearances
     const router = new UserProfileRouter();
     const call = async (method, body = {}) => {
       const res = response();
-      await router[method]({ netid: "owner", body }, res);
+      await router[method]({ netid: "owner1", body }, res);
       return res;
     };
     assert.equal((await call("getMyDiscoveryStats")).code, 403);
     await call("updateMyDiscoveryProfile", { gender: "Female" });
     assert.equal((await call("getMyDiscoveryStats")).code, 403);
-    await call("updateMyDiscoveryProfile", { race: ["Asian"], sexuality: "Bi", religion: "None" });
+    await call("updateMyDiscoveryProfile", { race: ["Asian"] });
+    await db.query(`CREATE TABLE person (id SERIAL PRIMARY KEY, netid TEXT, school TEXT, school_code TEXT, year INT, college TEXT);
+      INSERT INTO person (netid, school, year, college) VALUES
+      ('other', 'Yale College', 2028, 'Berkeley College'),
+      ('other', 'Yale College', 2028, 'Berkeley College'),
+      ('other2', 'Yale College', 2028, 'Morse College')`);
     await db.query(`INSERT INTO recents (netid, query, results, timestamp) VALUES
-      ('other', 'query', ARRAY['owner', 'owner'], NOW()),
-      ('other2', 'query', ARRAY['owner'], NOW() - INTERVAL '6 days'),
-      ('owner', 'self', ARRAY['owner'], NOW()),
-      ('old', 'query', ARRAY['owner'], NOW() - INTERVAL '8 days'),
+      ('other', 'query', ARRAY['owner1', 'owner1'], NOW()),
+      ('OTHER', 'again', ARRAY['owner1'], NOW()),
+      ('unknown', 'query', ARRAY['owner1'], NOW()),
+      ('other2', 'query', ARRAY['owner1'], NOW() - INTERVAL '6 days'),
+      ('owner1', 'self', ARRAY['owner1'], NOW()),
+      ('old', 'query', ARRAY['owner1'], NOW() - INTERVAL '8 days'),
       ('unrelated', 'query', ARRAY['someoneelse'], NOW())`);
     const stats = await call("getMyDiscoveryStats");
     assert.equal(stats.code, 200);
-    assert.deepEqual(stats.body, { searches_this_week: 2 });
+    assert.deepEqual(stats.body, { searches_this_week: 4, unique_searchers: 3 });
     for(const field of ["gender"]) {
-      await assert.rejects(db.query(`UPDATE discovery_profile SET ${field} = NULL WHERE netid = 'owner'`), /cannot be cleared/);
-      await assert.rejects(db.query(`UPDATE discovery_profile SET ${field} = '' WHERE netid = 'owner'`), /check constraint/);
+      await assert.rejects(db.query(`UPDATE discovery_profile SET ${field} = NULL WHERE netid = 'owner1'`), /cannot be cleared/);
+      await assert.rejects(db.query(`UPDATE discovery_profile SET ${field} = '' WHERE netid = 'owner1'`), /check constraint/);
     }
     assert.equal((await call("updateMyDiscoveryProfile", { gender: "Other" })).body.gender, "Other");
     assert.deepEqual((await call("getMyDiscoveryProfile")).body.race, ["Asian"]);
@@ -251,27 +313,16 @@ test("an avatar service outage cannot misclassify an eligible avatar owner as ne
   }
 });
 
-test("discovery insights uses the account setup requirement, including public Yalemoji visibility", async () => {
-  const originalKey = process.env.YALEMOJI_API_KEY;
-  delete process.env.YALEMOJI_API_KEY;
-  try {
-    let isPublic = true;
-    mock.method(UserProfileModel, "findByPk", async () => UserProfileModel.build({ show_yalemoji: isPublic }));
-    mock.method(DiscoveryProfileModel, "findByPk", async () => DiscoveryProfileModel.build({ gender: "Female", sexuality: "Bi", religion: "None" }));
-    const query = mock.method(sql, "query", async () => [{ searches_this_week: "3" }]);
-    let res = response();
-    await new UserProfileRouter().getMyDiscoveryStats({ netid: "me1" }, res);
-    assert.equal(res.code, 200);
-    assert.deepEqual(res.body, { searches_this_week: 3 });
-    isPublic = false;
-    res = response();
-    await new UserProfileRouter().getMyDiscoveryStats({ netid: "me1" }, res);
-    assert.equal(res.code, 403);
-    assert.equal(query.mock.callCount(), 1);
-  } finally {
-    if(originalKey === undefined) delete process.env.YALEMOJI_API_KEY;
-    else process.env.YALEMOJI_API_KEY = originalKey;
-  }
+test("two answered fields unlock insights regardless of Yalemoji visibility", async t => {
+  mockAvatar(t);
+  const visibility = mock.method(UserProfileModel, "findByPk", async () => UserProfileModel.build({ show_yalemoji: false }));
+  mock.method(DiscoveryProfileModel, "findByPk", async () => DiscoveryProfileModel.build({ gender: "Female", sexuality: "Bi" }));
+  mock.method(sql, "query", async () => [{ appearances: 3 }]);
+  const res = response();
+  await new UserProfileRouter().getMyDiscoveryStats({ netid: "me1" }, res);
+  assert.equal(res.code, 200);
+  assert.deepEqual(res.body, { searches_this_week: 3, unique_searchers: 1 });
+  assert.equal(visibility.mock.callCount(), 0);
 });
 
 test("finish-profile button requires over three points and every question answered or skipped", async () => {

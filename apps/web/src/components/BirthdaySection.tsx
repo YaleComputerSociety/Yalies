@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import type { ResultPerson } from "@/helpers/yalemojiOrdering";
 import { Person } from "yalies-shared";
 import styles from "./birthdaysection.module.scss";
 import gridStyles from "./peoplegrid.module.scss";
@@ -31,7 +32,7 @@ function formatHometown(person: Person) {
 }
 
 export default function BirthdaySection({ people, hasHiddenPeople, onLoadMore, isLoading }: {
-	people: Person[];
+	people: ResultPerson[];
 	hasHiddenPeople: boolean;
 	onLoadMore?: () => void;
 	isLoading: boolean;
@@ -82,6 +83,7 @@ export default function BirthdaySection({ people, hasHiddenPeople, onLoadMore, i
 					return (
 						<PersonCardShell
 							key={person.netid}
+							revealIndex={person.revealIndex}
 							person={person}
 							onOpen={() => setSelectedPerson(person)}
 						>
@@ -94,7 +96,10 @@ export default function BirthdaySection({ people, hasHiddenPeople, onLoadMore, i
 											alt={`${person.first_name} ${person.last_name}`}
 											loading="lazy"
 											decoding="async"
-											onError={(e) => { (e.target as HTMLImageElement).src = "/no_image.png"; }}
+											onError={event => {
+												if(event.currentTarget.getAttribute("src") === "/no_image.png") return;
+												event.currentTarget.src = "/no_image.png";
+											}}
 										/>
 									</div>
 									<CardContactActions person={person} />

@@ -19,7 +19,7 @@ import { sendGAEvent } from "@next/third-parties/google";
 import { getHomeCache, setHomeCache, invalidateHomeCache } from "@/hooks/useHomeCache";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCaretUp } from "@fortawesome/free-solid-svg-icons";
-import { appendPeopleBatch } from "@/helpers/yalemojiOrdering";
+import { appendPeopleBatch, orderByPhoto, prepareResults } from "@/helpers/yalemojiOrdering";
 
 const RESULT_LABEL_WORDS = ["students", "people", "Yalies", "bulldogs"];
 const PAGE_SIZE = 20;
@@ -48,6 +48,10 @@ function filtersAreDefaultBrowse(filters: Record<string, string[]> | null) {
 		&& Object.entries(filters).every(([field, values]) => field === "school" || values.length === 0);
 }
 
+function mergeResults(previous: Person[], batch: Person[]) {
+	return previous.length ? orderByPhoto(appendPeopleBatch(previous, batch)) : batch;
+}
+
 export default function HomePage() {
 	const { isAuthenticated, setAuthenticated, viewerMissingYaleMoji } = useSession();
 	const homeCache = getHomeCache();
@@ -59,8 +63,9 @@ export default function HomePage() {
 	const cachedBirthdays = homeCache?.birthdaySeed === birthdaySeed ? homeCache : null;
 	const [birthdayPeople, setBirthdayPeople] = useState<Person[]>(cachedBirthdays?.birthdayPeople ?? []);
 	const [birthdayNextPage, setBirthdayNextPage] = useState(cachedBirthdays ? cachedBirthdays.birthdayNextPage : 0);
-	const [loadInitialBirthdays] = useState(!cachedBirthdays?.birthdayPeople.length);
+	const [loadInitialBirthdays] = useState(!cachedBirthdays?.birthdayPeople.length || Boolean(cachedBirthdays.hasHiddenBirthdays));
 	const [isLoadingBirthdays, setIsLoadingBirthdays] = useState(false);
+	const [hasHiddenBirthdays, setHasHiddenBirthdays] = useState(cachedBirthdays?.hasHiddenBirthdays ?? false);
 	const [hasReachedEnd, setHasReachedEnd] = useState(homeCache?.hasReachedEnd ?? false);
 	const [currentPage, setCurrentPage] = useState(homeCache?.currentPage ?? 0);
 	const [filters, setFilters] = useState<Record<string, string[]> | null>(homeCache?.filters ?? DEFAULT_FILTERS);
@@ -81,6 +86,8 @@ export default function HomePage() {
 	const restoredFromCache = useRef(!!homeCache);
 	const activeSearchRequest = useRef<AbortController | null>(null);
 	const searchRequestVersion = useRef(0);
+	const birthdayRequestVersion = useRef(0);
+	const previousViewerMissingYaleMoji = useRef(viewerMissingYaleMoji);
 
 	useEffect(() => {
 		if(process.env.NODE_ENV !== "development" || !["localhost", "127.0.0.1"].includes(window.location.hostname)) return;
@@ -224,7 +231,9 @@ export default function HomePage() {
 			setIsSearching(false);
 			return;
 		}
-		setPeople(previous => appendPeopleBatch(currentPage === 0 ? [] : previous, newPeople));
+		const results = await prepareResults(newPeople, controller.signal);
+		if(controller.signal.aborted || requestVersion !== searchRequestVersion.current) return;
+		setPeople(previous => mergeResults(currentPage === 0 ? [] : previous, results));
 		setCurrentPage((prev) => prev + 1);
 		setIsSearching(false);
 
@@ -248,6 +257,7 @@ export default function HomePage() {
 	}, [hasReachedEnd, filters, query, searchMode, currentPage, browseSeed, setAuthenticated]);
 
 	const getTodaysBirthdays = useCallback(async (page: number) => {
+		const requestVersion = ++birthdayRequestVersion.current;
 		setIsLoadingBirthdays(true);
 		const month = birthdayDate.getMonth() + 1;
 		const day = birthdayDate.getDate();
@@ -264,6 +274,7 @@ export default function HomePage() {
 					page_size: PAGE_SIZE,
 				}),
 			});
+			if(requestVersion !== birthdayRequestVersion.current) return;
 			if(response.status === 401) {
 				setUnauthenticated(true);
 				return;
@@ -274,18 +285,27 @@ export default function HomePage() {
 			}
 			if(!response.ok) throw new Error(`Birthday lookup failed with status ${response.status}`);
 			const newPeople: Person[] = await response.json();
-			setBirthdayPeople(previous => appendPeopleBatch(page === 0 ? [] : previous, newPeople));
+			if(requestVersion !== birthdayRequestVersion.current) return;
+			const results = await prepareResults(newPeople);
+			if(requestVersion !== birthdayRequestVersion.current) return;
+			setHasHiddenBirthdays(response.headers.get("X-Yalies-Hidden-Birthdays") === "true");
+			setBirthdayPeople(previous => mergeResults(page === 0 ? [] : previous, results));
 			setBirthdayNextPage(newPeople.length === PAGE_SIZE ? page + 1 : null);
 		} catch(error) {
 			console.error(error);
 		} finally {
-			setIsLoadingBirthdays(false);
+			if(requestVersion === birthdayRequestVersion.current) setIsLoadingBirthdays(false);
 		}
 	}, [birthdayDate, birthdaySeed]);
 
 	useEffect(() => {
 		if(loadInitialBirthdays) void getTodaysBirthdays(0);
 	}, [getTodaysBirthdays, loadInitialBirthdays]);
+
+	useEffect(() => {
+		if(previousViewerMissingYaleMoji.current && !viewerMissingYaleMoji) void getTodaysBirthdays(0);
+		previousViewerMissingYaleMoji.current = viewerMissingYaleMoji;
+	}, [getTodaysBirthdays, viewerMissingYaleMoji]);
 
 	useEffect(() => {
 
@@ -310,6 +330,7 @@ export default function HomePage() {
 				birthdayPeople,
 				birthdayNextPage,
 				birthdaySeed,
+				hasHiddenBirthdays,
 				filters,
 				query,
 				searchMode,
@@ -318,7 +339,7 @@ export default function HomePage() {
 				browseSeed,
 			});
 		}
-	}, [people, birthdayPeople, birthdayNextPage, birthdaySeed, filters, query, searchMode, currentPage, hasReachedEnd, browseSeed, isSearching]);
+	}, [people, birthdayPeople, birthdayNextPage, birthdaySeed, hasHiddenBirthdays, filters, query, searchMode, currentPage, hasReachedEnd, browseSeed, isSearching]);
 
 	if(isUnauthenticated) {
 		return (
@@ -338,8 +359,7 @@ export default function HomePage() {
 	const visibleBirthdays = viewerMissingYaleMoji
 		? birthdayPeople.filter(person => person.yalemoji?.png_url || person.yalemoji_background_url)
 		: birthdayPeople;
-	const hasHiddenBirthdays = visibleBirthdays.length < birthdayPeople.length;
-	const showBirthdays = filtersAreDefault && query.length === 0 && birthdayPeople.length > 0;
+	const showBirthdays = filtersAreDefault && query.length === 0 && (birthdayPeople.length > 0 || hasHiddenBirthdays);
 
 	const onQueryChange = (e: React.ChangeEvent<HTMLInputElement>) => {
 		setSearchboxText(e.target.value);
@@ -533,7 +553,7 @@ export default function HomePage() {
 				people={visibleBirthdays}
 				hasHiddenPeople={hasHiddenBirthdays}
 				isLoading={isLoadingBirthdays}
-				onLoadMore={hasHiddenBirthdays || birthdayNextPage === null ? undefined : () => void getTodaysBirthdays(birthdayNextPage)}
+				onLoadMore={birthdayNextPage === null ? undefined : () => void getTodaysBirthdays(birthdayNextPage)}
 			/>}
 			<PeopleGrid
 				people={people}

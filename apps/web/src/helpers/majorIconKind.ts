@@ -1,9 +1,12 @@
 export type MajorIconKind = "computer" | "flask" | "planet" | "brain" | "dna"
-	| "calculator" | "battery" | "briefcase" | "government" | "drafting" | "book";
+	| "bars" | "battery" | "line" | "tree" | "globe" | "government" | "drafting" | "book";
 
 // Match the original major names, so editing a card's acronym doesn't change its icon.
 export function getMajorIconKind(major: string): MajorIconKind {
-	// Combined CS majors keep the computer, including EECS and CS + Psychology.
+	// Math takes precedence for joint majors such as CS & Math and Econ & Math.
+	if(/mathematics|statistics/i.test(major)) return "bars";
+	if(/environmental studies/i.test(major)) return "tree";
+	if(/global affairs/i.test(major)) return "globe";
 	if(/computer science|computing|comp sci/i.test(major)) return "computer";
 	if(/astronomy|astrophysics|planetary/i.test(major)) return "planet";
 	if(/psychology|cognitive science|neuroscience/i.test(major)) return "brain";
@@ -11,8 +14,7 @@ export function getMajorIconKind(major: string): MajorIconKind {
 	if(/chemistry|chemical/i.test(major)) return "flask";
 	if(/electrical|elec engineering/i.test(major)) return "battery";
 	if(/political science|politics/i.test(major)) return "government";
-	if(/economics|global affairs/i.test(major)) return "briefcase";
-	if(/mathematics|statistics/i.test(major)) return "calculator";
+	if(/economics/i.test(major)) return "line";
 	if(/engineering|physics/i.test(major)) return "drafting";
 	return "book";
 }

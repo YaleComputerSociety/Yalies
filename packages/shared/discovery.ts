@@ -42,7 +42,12 @@ export function discoveryFieldsCompleted(profile: DiscoveryProfile | null | unde
 	}).length;
 }
 
-export type DiscoveryStats = { searches_this_week: number };
+export type DiscoveryStats = {
+	searches_this_week: number;
+	unique_searchers: number;
+	by_class_year?: { year: number; percentage: number }[];
+	top_college?: { name: string; percentage: number };
+};
 
 export type AccountSetup = {
 	points: number;

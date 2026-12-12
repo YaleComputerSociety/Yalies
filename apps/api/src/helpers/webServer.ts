@@ -43,7 +43,7 @@ export default class WebServer {
 		this.#app.set("trust proxy", 1);
 		if (process.env.ADMIN_SERVICE_URL) this.#app.use(createAdminProxy(process.env.ADMIN_SERVICE_URL));
 		this.#app.use(compression());
-		const legacyCors = cors({ credentials: true, origin: true });
+		const legacyCors = cors({ credentials: true, origin: true, exposedHeaders: ["X-Yalies-Hidden-Birthdays"] });
 		this.#app.use((req, res, next) => isOidcPath(req.path) ? next() : legacyCors(req, res, next));
 		this.#app.get(API_ROUTES.ping, (_req, res) => res.status(200).send("pong"));
 		this.#app.use(limitConcurrentRequests(positiveIntegerEnv("MAX_IN_FLIGHT_REQUESTS", 20)));

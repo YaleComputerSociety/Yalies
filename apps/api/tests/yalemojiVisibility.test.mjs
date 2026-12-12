@@ -90,3 +90,33 @@ test("cached searches refresh visibility after opt-out, opt-in and profile delet
   assert.equal((await search()).user_profile, undefined);
   assert.equal(people.mock.callCount(), 1, "directory results should still come from cache");
 });
+
+test("photo requests require an existing Yalemoji regardless of card visibility", async () => {
+	process.env.YALEMOJI_API_KEY = "test-key";
+	const router = new UserProfileRouter();
+	const req = { netid: "me1", file: { mimetype: "image/jpeg", buffer: Buffer.from([255, 216, 255]) } };
+	const person = mock.method(PersonModel, "findOne", async () => null);
+	let status = 404;
+	mock.method(globalThis, "fetch", async () => ({
+		status, ok: status === 200,
+		json: async () => ({ avatar: {
+			version: 1, png_url: "https://example.com/a.png", svg_url: "https://example.com/a.svg",
+			background_url: "https://example.com/bg.svg",
+		} }),
+	}));
+	for(const [lookup, expected] of [[404, 403], [503, 503]]) {
+		status = lookup;
+		const res = response();
+		await router.uploadPhoto(req, res);
+		assert.equal(res.code, expected);
+		assert.equal(person.mock.callCount(), 0);
+	}
+	status = 200;
+	const profile = mock.method(UserProfileModel, "findByPk", async () => UserProfileModel.build({ netid: "me1", show_yalemoji: false }));
+	const res = response();
+	await router.uploadPhoto(req, res);
+	// The avatar alone permits the request to proceed to the directory check.
+	assert.equal(profile.mock.callCount(), 0);
+	assert.equal(res.body, "Person not found in directory");
+	assert.equal(person.mock.callCount(), 1);
+});

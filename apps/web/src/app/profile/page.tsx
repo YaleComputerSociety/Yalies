@@ -4,6 +4,7 @@ import { API_URL, COLLEGE_SHIELDS } from "@/consts";
 import styles from "./profile.module.scss";
 import { useSession } from "@/components/NavigationShell";
 
+import { subscribeYaleMojiAccess } from "@/hooks/yalemojiCache";
 import Button from "@/components/Button";
 import { Lexend_Deca } from "next/font/google";
 import { useEffect, useRef, useState } from "react";
@@ -17,7 +18,7 @@ import { getProfile, invalidateProfileCache, type PendingPhotoRequest } from "@/
 import { invalidateHomeCache } from "@/hooks/useHomeCache";
 import ChangeRequestModal from "@/components/ChangeRequestModal";
 import EmailCopyButton from "@/components/EmailCopyButton";
-import DiscoveryCards from "./DiscoveryCards";
+import DiscoveryCards, { MissingAvatarInsights } from "./DiscoveryCards";
 import ProfileYaleMojiCard from "./ProfileYaleMojiCard";
 import { getSocialUrlError, normalizeSocialUrl } from "@/utils/externalUrl";
 
@@ -28,6 +29,11 @@ export default function ProfilePage() {
 	const router = useRouter();
 	const [isUnauthenticated, setUnauthenticated] = useState(false);
 	const [profile, setProfile] = useState<UserProfile | null>(null);
+	const [access, setAccess] = useState<"allowed" | "missing" | "error" | "loading">("loading");
+	const netid = profile?.netid;
+	useEffect(() => {
+		if(netid) return subscribeYaleMojiAccess(netid, setAccess);
+	}, [netid]);
 	const [person, setPerson] = useState<Person | null>(null);
 	const [linkedinUrl, setLinkedinUrl] = useState("");
 	const [instagramUrl, setInstagramUrl] = useState("");
@@ -261,6 +267,25 @@ export default function ProfilePage() {
 					<p>Please sign in to view your profile.</p>
 				</div>
 			</>
+		);
+	}
+
+	if(access !== "allowed") {
+		return (
+			<div id={styles.profile_page} className={logoFont.className}>
+				<div className={styles.yalemoji_gate}>
+					{access === "loading" && <p role="status">Loading profile…</p>}
+					{access === "error" && <>
+						<p role="alert">Could not check your Yalemoji.</p>
+						<Button onClick={() => window.location.reload()}>Try again</Button>
+					</>}
+					{access === "missing" && <>
+						<h1>Make your Yalemoji</h1>
+						<p>Make your Yalemoji to access features like custom data changes, custom pictures, and discovery insights</p>
+					</>}
+				</div>
+				{access === "missing" && <MissingAvatarInsights />}
+			</div>
 		);
 	}
 

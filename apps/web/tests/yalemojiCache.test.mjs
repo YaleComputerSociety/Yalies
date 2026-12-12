@@ -322,3 +322,27 @@ test("visit and confirmation behavior works when storage is disabled", async () 
 	await env.tick();
 	assert.equal(visible, true);
 });
+
+test("profile access waits for confirmation and refreshes after creation", async () => {
+	const env = setup({ cached: avatar });
+	env.respond({ netid: "abc123", yalemoji: null });
+	const states = [];
+	env.api.subscribeYaleMojiAccess("abc123", status => states.push(status));
+	assert.deepEqual(states, []);
+	await env.tick();
+	assert.deepEqual(states, ["missing"]);
+	env.api.markYaleMojiVisit();
+	env.respond({ netid: "abc123", yalemoji: avatar });
+	env.window.emit("focus");
+	await env.tick();
+	assert.deepEqual(states, ["missing", "allowed"]);
+});
+
+test("an unavailable lookup does not grant profile access from storage", async () => {
+	const env = setup({ cached: avatar });
+	env.status(503);
+	let access;
+	env.api.subscribeYaleMojiAccess("abc123", status => { access = status; });
+	await env.tick();
+	assert.equal(access, "error");
+});

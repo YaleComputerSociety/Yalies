@@ -35,6 +35,7 @@ export default function CardYaleMoji({ person, expanded, onExpandedChange, showD
 	const imageFit = useYaleMojiImageFit(isDefault ? undefined : avatarSource);
 	if(isDefault && !showDefaultAvatar && !showStatusOnly) return null;
 	const image = <img
+		key={source}
 		className={`${styles.yalemoji} ${isDefault ? styles.yalemoji_default : ""}`}
 		src={source}
 		style={isDefault ? undefined : imageFit}
@@ -44,6 +45,7 @@ export default function CardYaleMoji({ person, expanded, onExpandedChange, showD
 		loading="lazy"
 		decoding="async"
 		draggable={false}
+		onLoad={event => { event.currentTarget.dataset.loaded = "true"; }}
 		onError={() => {
 			if(!isDefault) {
 				setFailedSource(source);

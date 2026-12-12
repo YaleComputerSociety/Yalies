@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import type { ResultPerson } from "@/helpers/yalemojiOrdering";
 import { Person } from "yalies-shared";
 import styles from "./peoplegrid.module.scss";
 import PersonModal from "./PersonModal";
@@ -49,7 +50,7 @@ export default function PeopleGrid({
 	previewHiddenYaleMoji = false,
 	emptyMessage = "No results found. Try a different search or adjust your filters.",
 }: {
-	people: Person[];
+	people: ResultPerson[];
 	loadMoreFunction: () => void;
 	hasReachedEnd: boolean;
 	isSearching?: boolean;
@@ -116,7 +117,10 @@ export default function PeopleGrid({
 								alt={`${person.first_name} ${person.last_name}`}
 								loading="lazy"
 								decoding="async"
-								onError={(e) => { (e.target as HTMLImageElement).src = "/no_image.png"; }}
+								onError={event => {
+									if(event.currentTarget.getAttribute("src") === "/no_image.png") return;
+									event.currentTarget.src = "/no_image.png";
+								}}
 							/>
 						</div>
 						<CardContactActions person={person} />
@@ -134,6 +138,7 @@ export default function PeopleGrid({
 
 		return (
 			<PersonCardShell key={person.netid} person={person} onOpen={() => setSelectedPerson(person)}
+				revealIndex={person.revealIndex}
 				previewHiddenYaleMoji={previewHiddenYaleMoji && index === 0}
 				notePreview={showSavedNotes ? getSavedEntry(savedLists, person)?.note : undefined}>
 				{cardContent}

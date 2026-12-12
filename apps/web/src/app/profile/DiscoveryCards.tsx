@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { API, accountSetupFinished, type AccountSetup, type DiscoveryStats } from "yalies-shared";
-import { API_URL } from "@/consts";
+import { API_URL, COLLEGE_SHIELDS } from "@/consts";
+import { COLLEGE_ABBREVIATIONS, COLLEGE_SHORT_NAMES } from "@/helpers/cardLabels";
 import { useProfileSetup } from "@/components/ProfileSetupProvider";
 import Button from "@/components/Button";
 import YaleMojiLink from "@/components/YaleMojiLink";
@@ -48,38 +49,93 @@ export default function DiscoveryCards() {
 	if(hasAvatar === null) return error ? <section className={styles.stats_expanded}>
 		<p role="alert" className={styles.field_error}>{error} <button type="button" onClick={() => void load()}>Try again</button></p>
 	</section> : null;
-	if(hasAvatar === false) return <section className={`${styles.stats_section} ${styles.stats_expanded}`} aria-labelledby="discovery-stats-heading">
-		<h2 id="discovery-stats-heading">Discovery insights</h2>
-		<div className={styles.stats_card}>
-			<p>You appeared in</p>
-			<strong className={`${styles.stat_number} ${styles.blurred_stat}`} aria-hidden="true">00</strong>
-			<p>searches this week</p>
-			<div className={styles.stats_lock}>
-				<p>Create your Yalemoji first to unlock discovery insights.</p>
-			</div>
-			<YaleMojiLink className={`${buttonStyles.button} ${styles.create_yalemoji}`} href="https://yalemoji.com/create?ref=yalies" target="_blank" rel="noopener noreferrer">
-				Create your Yalemoji
-			</YaleMojiLink>
-			{error && <p role="alert" className={styles.field_error}>{error} <button type="button" onClick={() => void load()}>Try again</button></p>}
-		</div>
-	</section>;
-	const noInsights = !locked && stats !== null && stats.searches_this_week <= 1;
+	if(!hasAvatar) return <MissingAvatarInsights />;
+	if(locked) return <LockedInsights>
+		<p>Answer two discovery questions to unlock your insights.</p>
+		<Button onClick={() => openSetup(() => {}, true)}>Finish your profile</Button>
+	</LockedInsights>;
 
 	return <section className={`${styles.stats_section} ${styles.stats_expanded}`} aria-labelledby="discovery-stats-heading">
 		<h2 id="discovery-stats-heading">Discovery insights</h2>
 		<div className={styles.stats_card}>
-			{noInsights ? <p>No insights for now</p> : <>
-				<p>You appeared in</p>
-				{locked ? <strong className={`${styles.stat_number} ${styles.blurred_stat}`} aria-hidden="true">00</strong>
-					: <strong className={styles.stat_number}>{stats ? stats.searches_this_week.toLocaleString() : "…"}</strong>}
-				<p>searches this week</p>
-			</>}
-			{locked && <div className={styles.stats_lock}>
-				<p>Finish your profile to unlock discovery insights.</p>
-			</div>}
-			{stats && !locked && !noInsights && <span className={styles.stats_caption}>Last 7 days · excludes your own searches</span>}
+			{stats && <InsightMetrics stats={stats} />}
 			{!hideFinishButton && <Button onClick={() => openSetup(() => {}, true)}>Finish your profile</Button>}
 			{error && <p role="alert" className={styles.field_error}>{error} <button type="button" onClick={() => void load()}>Try again</button></p>}
 		</div>
 	</section>;
+}
+
+export function MissingAvatarInsights() {
+	return <LockedInsights>
+		<p>Create your Yalemoji to begin unlocking discovery insights.</p>
+		<YaleMojiLink className={`${buttonStyles.button} ${styles.create_yalemoji}`} href="https://yalemoji.com/create?ref=yalies" target="_blank" rel="noopener noreferrer">
+			Create your Yalemoji
+		</YaleMojiLink>
+	</LockedInsights>;
+}
+
+function LockedInsights({ children }: { children: React.ReactNode }) {
+	return <section className={`${styles.stats_section} ${styles.stats_expanded}`} aria-labelledby="discovery-stats-heading">
+		<h2 id="discovery-stats-heading">Discovery insights</h2>
+		<div className={styles.stats_card}>
+			<InsightMetrics stats={null} />
+			<div className={styles.stats_lock}>{children}</div>
+		</div>
+	</section>;
+}
+
+function InsightMetrics({ stats }: { stats: DiscoveryStats | null }) {
+	const classYears = stats ? stats.by_class_year?.slice().reverse() : [];
+	const byShare = classYears?.slice().sort((a, b) => b.percentage - a.percentage) ?? [];
+	const college = stats ? stats.top_college : { name: "College", percentage: 0 };
+	const shield = stats && college && COLLEGE_SHIELDS[COLLEGE_ABBREVIATIONS[college.name]];
+
+	return <div className={styles.stats_metrics} aria-hidden={!stats}>
+		<div className={styles.stats_totals}>
+			<div>
+				<p>You appeared in</p>
+				<strong className={styles.stat_number}>{stats?.searches_this_week.toLocaleString() ?? "00"}</strong>
+				<p>{stats?.searches_this_week === 1 ? "search" : "searches"} this week</p>
+			</div>
+			<div>
+				<p>Searches were by</p>
+				<strong className={styles.stat_number}>{stats?.unique_searchers.toLocaleString() ?? "00"}</strong>
+				<p>{stats?.unique_searchers === 1 ? "unique person" : "unique people"}</p>
+			</div>
+		</div>
+		{classYears && <div className={styles.stats_details}>
+			<div>
+				<p>Discovery by class year</p>
+				<div className={styles.year_track} style={{
+					gridTemplateColumns: classYears.map(({ percentage }) => `minmax(0, ${percentage}fr)`).join(" "),
+				}}>
+					{!stats && <span className={styles.year_segment} data-rank="1" />}
+					{classYears.map(cohort => {
+						const { year, percentage } = cohort;
+						const detail = `Class of ${year} accounted for ${percentage}% of unique searchers.`;
+						return <Fragment key={year}>
+							<span className={styles.year_segment} data-rank={byShare.indexOf(cohort) + 1}
+								role="img" aria-label={detail} tabIndex={percentage ? 0 : undefined}>
+								<span className={styles.year_label}>
+									<span className={styles.short_year}>’{String(year).slice(-2)}</span>
+									<span className={styles.full_year}>{year}</span>
+									<span className={styles.year_percentage}> ({percentage}%)</span>
+								</span>
+							</span>
+							<span className={styles.year_detail} aria-hidden="true">{detail}</span>
+						</Fragment>;
+					})}
+				</div>
+			</div>
+			{college && <div>
+				<p>Most searches coming from</p>
+				<strong className={styles.top_college}>
+					{shield && <img src={shield} alt="" width={26} height={30} />}
+					{COLLEGE_SHORT_NAMES[college.name] ?? college.name}
+				</strong>
+				<p>{college.percentage}% of all searches this week.</p>
+			</div>}
+		</div>}
+		<span className={styles.stats_caption}>Last 7 days (excludes your own searches)</span>
+	</div>;
 }

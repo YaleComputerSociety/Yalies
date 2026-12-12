@@ -4,6 +4,17 @@
 	margin: 0 auto;
 }
 
+.yalemoji_gate {
+	max-width: 460px;
+	margin: 10vh auto;
+	padding: 0 16px;
+	text-align: center;
+
+	h1 { font-size: 26px; color: shared.$accent-color; }
+	p { margin: 12px 0 24px; line-height: 1.6; color: shared.$foreground-color; }
+	a { display: inline-block; text-decoration: none; }
+}
+
 .settings_container {
 	position: absolute;
 	top: 16px;
@@ -680,24 +691,110 @@
 .yalemoji_toggle { justify-content: space-between; font-size: 12px; line-height: 1.5; }
 
 .stats_card {
+	position: relative;
 	display: flex;
 	flex-direction: column;
-	align-items: center;
+	align-items: flex-start;
 	justify-content: center;
-	text-align: center;
+	text-align: left;
 	gap: 10px;
 	min-height: 300px;
 	p { margin: 0; font-size: 14px; line-height: 1.6; }
 }
 .stat_number { font-size: 64px; line-height: 1.3; font-weight: 500; color: shared.$accent-color; font-variant-numeric: tabular-nums; }
-.blurred_stat { filter: blur(10px); user-select: none; opacity: 0.5; }
+.stats_metrics {
+	display: flex;
+	flex-direction: column;
+	width: 100%;
+	gap: 10px;
+	&[aria-hidden="true"] {
+		filter: blur(9px);
+		opacity: 0.5;
+		pointer-events: none;
+		user-select: none;
+	}
+}
+.stats_totals, .stats_details {
+	display: grid;
+	align-items: center;
+	width: 100%;
+	gap: 24px;
+}
+.stats_totals { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+.stats_totals .stat_number { font-size: clamp(36px, 5vw, 56px); }
+.stats_details, .stats_details > div + div {
+	border-top: 1px solid shared.$border-color;
+	padding-top: 20px;
+}
+.year_track {
+	display: grid;
+	margin: 16px 0 12px;
+	&:not(:has([tabindex])) { background: shared.$muted-color; }
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+}
+.year_segment {
+	grid-row: 1;
+	height: 40px;
+	min-width: 0;
+	display: flex;
+	align-items: center;
+	cursor: help;
+	color: white;
+	&[data-rank="1"] { background: #00356b; }
+	&[data-rank="2"] { background: #2363a1; }
+	&[data-rank="3"] { background: #5596d2; color: #071b31; }
+	&[data-rank="4"] { background: #a2cef5; color: #071b31; }
+	&:focus-visible { outline: 2px solid shared.$foreground-color; outline-offset: 2px; }
+	&:hover + .year_detail, &:focus + .year_detail { display: block; }
+}
+.year_label {
+	container-type: inline-size;
+	width: 100%;
+	white-space: nowrap;
+	overflow: hidden;
+}
+.short_year, .full_year, .year_percentage { display: none; }
+@container (2.1em <= width < 3.5em) {
+	.short_year { display: inline; padding-left: 4px; }
+}
+@container (width >= 3.5em) {
+	.full_year { display: inline; padding-left: 6px; }
+}
+@container (width >= 7em) {
+	.year_percentage { display: inline; }
+}
+.year_detail {
+	display: none;
+	grid-column: 1 / -1;
+	grid-row: 2;
+	padding-top: 8px;
+	color: shared.$secondary-color;
+	line-height: 1.4;
+	pointer-events: none;
+}
+.year_track:has(.year_segment:hover) .year_segment:not(:hover) + .year_detail { display: none; }
+.top_college {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 12px 0;
+	font-size: clamp(28px, 4vw, 36px);
+	font-weight: 500;
+	img { width: 1em; height: 1.15em; object-fit: contain; }
+}
 .create_yalemoji { display: inline-block; text-decoration: none; }
 .stats_lock {
-	margin-top: 16px;
-	padding-top: 18px;
-	border-top: 1px solid shared.$border-color;
-	p { font-size: 12px; margin: 10px 0; }
-	> span:last-child { font-size: 11px; color: shared.$secondary-color; }
+	position: absolute;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	text-align: center;
+	gap: 12px;
+	padding: 20px;
+	p { background: shared.$card-background-color; padding: 6px 12px; }
 }
 .private_badge { font-size: 11px; background: shared.$muted-color; color: shared.$secondary-color; padding: 5px 10px; border-radius: 20px; }
 .stats_caption { font-size: 11px; line-height: 1.5; color: shared.$secondary-color; margin-top: 12px; }

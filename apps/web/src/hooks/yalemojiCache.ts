@@ -5,10 +5,12 @@ const STORAGE_KEY = "yalies-yalemoji";
 const RETURN_KEY = "yalies-yalemoji-return";
 const REFRESH_DELAY_MS = 5000;
 type Listener = (avatar: YaleMojiAvatar | null) => void;
+type AccessListener = (status: "allowed" | "missing" | "error") => void;
 type Entry = {
 	avatar: YaleMojiAvatar | null;
 	confirmed: boolean;
 	listeners: Set<Listener>;
+	accessListeners: Set<AccessListener>;
 	inflight?: Promise<void>;
 	cancelDelay?: () => void;
 };
@@ -37,6 +39,7 @@ function refresh(netid: string, entry: Entry): Promise<void> {
 	entry.cancelDelay?.();
 	if(entry.inflight) return entry.inflight;
 	entry.inflight = (async () => {
+		let verified = false;
 		try {
 			const response = await fetch(`${API_URL}${API.profileMeYaleMoji}`, { credentials: "include", cache: "no-store" });
 			if(!response.ok) return;
@@ -44,6 +47,7 @@ function refresh(netid: string, entry: Entry): Promise<void> {
 			if(result.netid !== netid || entries.get(netid) !== entry || result.yalemoji === undefined) return;
 			entry.avatar = result.yalemoji;
 			entry.confirmed = true;
+			verified = true;
 			try {
 				window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ netid, avatar: entry.avatar }));
 			} catch { /* Keep the in-memory cache when storage is unavailable. */ }
@@ -51,6 +55,7 @@ function refresh(netid: string, entry: Entry): Promise<void> {
 		} catch { /* Keep the last avatar on network failures. */ }
 		finally {
 			entry.inflight = undefined;
+			entry.accessListeners.forEach(listener => listener(!verified ? "error" : entry.avatar ? "allowed" : "missing"));
 		}
 	})();
 	return entry.inflight;
@@ -58,7 +63,7 @@ function refresh(netid: string, entry: Entry): Promise<void> {
 
 function refreshOnReturn() {
 	if(document.visibilityState === "hidden") return;
-	const activeEntries = Array.from(entries).filter(([, entry]) => entry.listeners.size > 0);
+	const activeEntries = Array.from(entries).filter(([, entry]) => entry.listeners.size > 0 || entry.accessListeners.size > 0);
 	if(!activeEntries.length) return;
 	try {
 		returningFromYaleMoji ||= window.sessionStorage.getItem(RETURN_KEY) === "true";
@@ -88,7 +93,7 @@ export function clearYaleMojiCache() {
 	} catch { /* Storage may be disabled. */ }
 }
 
-export function subscribeYaleMoji(netid: string, listener: Listener): () => void {
+function getEntry(netid: string) {
 	if(!listeningForReturn) {
 		window.addEventListener("focus", refreshOnReturn);
 		window.addEventListener("pageshow", refreshOnReturn);
@@ -98,10 +103,22 @@ export function subscribeYaleMoji(netid: string, listener: Listener): () => void
 	let entry = entries.get(netid);
 	const isNew = !entry;
 	if(!entry) {
-		entry = { avatar: readCachedAvatar(netid), confirmed: false, listeners: new Set() };
+		entry = { avatar: readCachedAvatar(netid), confirmed: false, listeners: new Set(), accessListeners: new Set() };
 		entries.set(netid, entry);
 	}
-	const current = entry;
+	return { current: entry, isNew };
+}
+
+export function subscribeYaleMojiAccess(netid: string, listener: AccessListener): () => void {
+	const { current } = getEntry(netid);
+	current.accessListeners.add(listener);
+	refreshOnReturn();
+	void refresh(netid, current);
+	return () => { current.accessListeners.delete(listener); };
+}
+
+export function subscribeYaleMoji(netid: string, listener: Listener): () => void {
+	const { current, isNew } = getEntry(netid);
 	current.listeners.add(listener);
 	listener(current.avatar);
 	refreshOnReturn();

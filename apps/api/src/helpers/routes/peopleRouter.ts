@@ -1,7 +1,7 @@
 import { asyncRoute } from "../loadControl.js";
 import express, {Request, Response} from "express";
 import PersonModel, { PERSON_ALLOWED_FILTER_FIELDS } from "../models/PersonModel.js";
-import { MAX_FILTER_LIST_MATCHES, NETID_REGEX, type Person } from "yalies-shared";
+import { MAX_FILTER_LIST_MATCHES, NETID_REGEX, YALE_COLLEGE, type Person } from "yalies-shared";
 import UserProfileModel from "../models/UserProfileModel.js";
 import ProfileLikeModel from "../models/ProfileLikeModel.js";
 import SavedContactModel from "../models/SavedContactModel.js";
@@ -13,18 +13,18 @@ import { findNameSearchIds, buildInitialsSearch, normalizeInitials, type NameSea
 import { searchProximity, type SearchPerson } from "../searchProximity.js";
 import { buildExcludedFiltersWhere, buildLocationIncludesWhere, parseExcludedFilters, type ExcludedFilters } from "../filterExclusions.js";
 
-import { withYaleMojiAvatars, YALEMOJI_SEARCH_RANK } from "../yalemojiAvatar.js";
+import { CARD_SEARCH_RANK, getYaleMojiAvatar, withYaleMojiAvatars, YALEMOJI_SEARCH_RANK } from "../yalemojiAvatar.js";
 
 const SEARCH_CACHE_MAX = 150;
 const SEARCH_CACHE_TTL_MS = 60 * 1000; 
 const RANDOM_ORDER_MODULUS = 2147483647;
 const RANDOM_ORDER_MULTIPLIER = 2654435761;
-const searchCache = new Map<string, { data: Person[]; timestamp: number }>();
+const searchCache = new Map<string, { data: Person[]; timestamp: number; hiddenBirthdays: boolean }>();
 
-function getCacheKey(netid: string | undefined, query: string, filters: Record<string, unknown>, excludedFilters: ExcludedFilters, page: number, pageSize: number, randomSeed: number | null, yalemojiBrowse: boolean, savedOwnerNetid: string | undefined): string {
+function getCacheKey(netid: string | undefined, query: string, filters: Record<string, unknown>, excludedFilters: ExcludedFilters, page: number, pageSize: number, randomSeed: number | null, yalemojiBrowse: boolean, restrictBirthdays: boolean, savedOwnerNetid: string | undefined): string {
 	// netid is part of the key because the cached payload embeds per-user state
 	// (liked_by_me, saved_data) — sharing it across users leaks data.
-	return JSON.stringify({ netid, savedOwnerNetid, query, filters, excludedFilters, page, pageSize, randomSeed, yalemojiBrowse });
+	return JSON.stringify({ netid, savedOwnerNetid, query, filters, excludedFilters, page, pageSize, randomSeed, yalemojiBrowse, restrictBirthdays });
 }
 
 export function invalidateSearchCache(netid: string) {
@@ -186,6 +186,8 @@ function pruneCache() {
 }
 
 export default class PeopleRouter {
+	constructor(private readonly lookupYaleMoji = getYaleMojiAvatar) {}
+
 	getRouter = () => {
 		const router = express.Router();
 		router.post("/", CAS.requireAuthentication, asyncRoute((req, res) => this.getPeople(req, res)));
@@ -228,7 +230,7 @@ export default class PeopleRouter {
 			const people = await PersonModel.findAll({
 				where: this.buildNameSearchWhere(query),
 				attributes: ["netid", "first_name", "last_name", "image", "college", "year", "school"],
-				order: [[YALEMOJI_SEARCH_RANK, "ASC"], ...searchProximity(viewer).sqlOrder(PersonModel.sequelize!), ...getSearchOrder(query)],
+				order: [[CARD_SEARCH_RANK, "ASC"], ...searchProximity(viewer).sqlOrder(PersonModel.sequelize!), ...getSearchOrder(query)],
 				limit,
 			});
 			return people.map((p) => ({
@@ -305,9 +307,22 @@ export default class PeopleRouter {
 			return;
 		}
 
+		const birthdayWhere = buildBirthdayWhere(getFilterValues(filtersRaw, "birthday"));
+		const birthDateWhere = buildBirthDateWhere(getFilterValues(filtersRaw, "birth_date"));
+		const isBirthdaySearch = Boolean(birthdayWhere || birthDateWhere
+			|| Object.hasOwn(filtersRaw, "birth_month") || Object.hasOwn(filtersRaw, "birth_day"));
+		const restrictBirthdays = yalemojiBrowse && isBirthdaySearch && !await this.lookupYaleMoji(req.netid);
+		const sendPeople = async (people: Person[], hiddenBirthdays: boolean) => {
+			const enriched = await withYaleMojiAvatars(people, PersonModel.sequelize!);
+			if(hiddenBirthdays) res.set("X-Yalies-Hidden-Birthdays", "true");
+			return res.status(200).json(restrictBirthdays
+				? enriched.filter(person => person.yalemoji || person.yalemoji_background_url) : enriched);
+		};
+
 		// Private saves are available only to the login session, not directory API keys.
 		const savedOwnerNetid = !req.headers.authorization && req.isAuthenticated() ? req.netid : undefined;
-		const cacheKey = getCacheKey(req.netid, `${searchMode}:${query}`, filtersRaw, excludedFilters, page, pageSize, randomSeed, yalemojiBrowse, savedOwnerNetid);
+		const cacheKey = getCacheKey(req.netid, `${searchMode}:${query}`, filtersRaw, excludedFilters, page, pageSize,
+			randomSeed, yalemojiBrowse, restrictBirthdays, savedOwnerNetid);
 		const cached = searchCache.get(cacheKey);
 		if (!listMatches && cached && Date.now() - cached.timestamp < SEARCH_CACHE_TTL_MS) {
 			// Profile preferences must stay fresh across every viewer's cached searches.
@@ -319,7 +334,7 @@ export default class PeopleRouter {
 				...person,
 				user_profile: person.netid ? profileMap.get(person.netid) : undefined,
 			}));
-			return res.status(200).json(await withYaleMojiAvatars(people, PersonModel.sequelize!));
+			return await sendPeople(people, cached.hiddenBirthdays);
 		}
 
 		let where: WhereOptions<PersonModel> = {};
@@ -398,17 +413,22 @@ export default class PeopleRouter {
 			}
 		}
 
-		const birthdayWhere = buildBirthdayWhere(getFilterValues(filtersRaw, "birthday"));
-		if(birthdayWhere) {
-			where = andWhere(where, birthdayWhere);
-		}
+		if(birthdayWhere) where = andWhere(where, birthdayWhere);
+		if(birthDateWhere) where = andWhere(where, birthDateWhere);
 
-		const birthDateWhere = buildBirthDateWhere(getFilterValues(filtersRaw, "birth_date"));
-		if(birthDateWhere) {
-			where = andWhere(where, birthDateWhere);
+		let hiddenBirthdays = false;
+		// Only the unfiltered Yale College birthday feed may advertise the prompt.
+		if(restrictBirthdays && filtersRaw.school === YALE_COLLEGE
+			&& Number.isInteger(filtersRaw.birth_month) && Number.isInteger(filtersRaw.birth_day)
+			&& Object.keys(filtersRaw).length === 3 && Object.keys(excludedFilters).length === 0) {
+			hiddenBirthdays = Boolean(await PersonModel.findOne({
+				where: andWhere(where, Sequelize.where(YALEMOJI_SEARCH_RANK, 2)),
+				attributes: ["id"],
+			}));
 		}
-		const isBirthdaySearch = Boolean(birthdayWhere || birthDateWhere
-			|| getFilterValues(filtersRaw, "birth_month").length || getFilterValues(filtersRaw, "birth_day").length);
+		if(restrictBirthdays || (yalemojiBrowse && !isBirthdaySearch)) {
+			where = andWhere(where, Sequelize.where(YALEMOJI_SEARCH_RANK, Op.lt, 2));
+		}
 
 		const savedListIds = getFilterValues(filtersRaw, "saved_list")
 			.map(value => SavedListModel.parseId(value))
@@ -441,7 +461,7 @@ export default class PeopleRouter {
 					await PersonModel.findAll({
 						where: andWhere(where, condition), attributes, raw: true,
 					}) as unknown as NameSearchCandidate[],
-					viewer, rankResults ? YALEMOJI_SEARCH_RANK : undefined,
+				viewer, rankResults ? CARD_SEARCH_RANK : undefined,
 				);
 				const pageIds = listMatches ? ids.slice(0, MAX_FILTER_LIST_MATCHES + 1) : ids.slice(offset, offset + Number(pageSize));
 				where = andWhere(where, { id: { [Op.in]: pageIds } });
@@ -450,15 +470,14 @@ export default class PeopleRouter {
 					Sequelize.col("id")), "ASC"]] : getInitialsOrder();
 				offset = 0;
 			} else if(yalemojiBrowse) {
-				if(!isBirthdaySearch) where = andWhere(where, Sequelize.where(YALEMOJI_SEARCH_RANK, Op.lt, 2));
 				// Shuffle each visibility group once per seed so pagination keeps the same order.
 				searchOrder = [
-					[YALEMOJI_SEARCH_RANK, "ASC"],
+					[CARD_SEARCH_RANK, "ASC"],
 					[Sequelize.literal(`md5(concat(${randomSeed}, ':', id))`), "ASC"],
 					["id", "ASC"],
 				];
 			} else if(rankResults) {
-				searchOrder = [[YALEMOJI_SEARCH_RANK, "ASC"], ...searchProximity(viewer).sqlOrder(PersonModel.sequelize!), ...(searchOrder ?? getInitialsOrder())];
+				searchOrder = [[CARD_SEARCH_RANK, "ASC"], ...searchProximity(viewer).sqlOrder(PersonModel.sequelize!), ...(searchOrder ?? getInitialsOrder())];
 			}
 			if(listMatches) {
 				const matches = await PersonModel.findAll({
@@ -557,9 +576,9 @@ export default class PeopleRouter {
 			}
 		}
 
-		searchCache.set(cacheKey, { data: json, timestamp: Date.now() });
+		searchCache.set(cacheKey, { data: json, timestamp: Date.now(), hiddenBirthdays });
 		pruneCache();
 
-		res.status(200).json(await withYaleMojiAvatars(json, PersonModel.sequelize!));
+		await sendPeople(json, hiddenBirthdays);
 	};
 };

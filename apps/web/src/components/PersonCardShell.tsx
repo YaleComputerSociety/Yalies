@@ -10,11 +10,12 @@ import { getExpandedYaleMoji, setExpandedYaleMoji, subscribeExpandedYaleMoji } f
 import styles from "./peoplegrid.module.scss";
 import { useSession } from "./NavigationShell";
 
-export default function PersonCardShell({ person, onOpen, children, notePreview, previewHiddenYaleMoji = false }: {
+export default function PersonCardShell({ person, onOpen, children, notePreview, revealIndex, previewHiddenYaleMoji = false }: {
 	person: Person;
 	onOpen: () => void;
 	children: ReactNode;
 	notePreview?: string | null;
+	revealIndex?: number;
 	previewHiddenYaleMoji?: boolean;
 }) {
 	const { netid, viewerMissingYaleMoji } = useSession();
@@ -29,6 +30,8 @@ export default function PersonCardShell({ person, onOpen, children, notePreview,
 	useEffect(() => () => setExpandedYaleMoji(cardId, false), [cardId]);
 	const card = <div
 		className={styles.person}
+		data-reveal={revealIndex !== undefined || undefined}
+		style={revealIndex === undefined ? undefined : { animationDelay: `${revealIndex * 22}ms` }}
 		data-yalemoji-expanded={expanded}
 		data-has-yalemoji={hasYaleMoji || showDefaultAvatar}
 		onClick={() => {

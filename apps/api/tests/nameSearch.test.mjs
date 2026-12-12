@@ -25,7 +25,10 @@ const schema = `name_search_${randomBytes(8).toString("hex")}`;
 const routerSql = new Sequelize(process.env.SEARCH_TEST_DATABASE_URL, {
 	logging: false, dialectOptions: { options: `-c search_path=${schema},public` },
 });
-const router = new PeopleRouter();
+const router = new PeopleRouter(async netid => netid === "no-avatar-viewer" ? null : {
+	version: 1, png_url: "https://example.com/avatar.png",
+	svg_url: "https://example.com/avatar.svg", background_url: "https://example.com/background.svg",
+});
 let transaction;
 before(async () => {
 	await sql.query(NAME_SEARCH_SETUP_SQL);
@@ -680,7 +683,7 @@ test("Yalemoji browse shuffles within visibility groups before paginating", asyn
 
 	const request = { yalemoji_browse: true, random_seed: 42, filters: { netid: ["ben1", "ben2", "ben3", "jl1"] } };
 	const all = await people(request, "browse-viewer");
-	assert.deepEqual(new Set(all.slice(0, 2).map(person => person.netid)), new Set(["ben1", "ben2"]));
+	assert.deepEqual(all.slice(0, 2).map(person => person.netid), ["ben2", "ben1"]);
 	assert.deepEqual(all.slice(2).map(person => person.netid), ["ben3"]);
 	for(let page = 0; page < all.length; page++) {
 		const results = await people({ ...request, page_size: 1, page }, "browse-viewer");
@@ -694,4 +697,11 @@ test("Yalemoji browse shuffles within visibility groups before paginating", asyn
 		[...all.map(person => person.netid), "jl1"]);
 	assert.deepEqual((await people({ ...birthdays, page_size: 1, page: all.length }, "browse-viewer"))
 		.map(person => person.netid), ["jl1"]);
+	const limited = await people(birthdays, "no-avatar-viewer");
+	assert.deepEqual(limited.map(person => person.netid), all.map(person => person.netid));
+	assert.deepEqual(await people({ filters: { netid: ["jl1"], birth_date: ["1-15"] } }, "no-avatar-viewer", false, true),
+		{ count: 1, netids: ["jl1"] });
+	const [regularMatch] = await people({ filters: { netid: ["jl1"] } }, "no-avatar-viewer");
+	assert.equal(regularMatch.birth_month, 1);
+	assert.equal(regularMatch.birth_day, 15);
 });
