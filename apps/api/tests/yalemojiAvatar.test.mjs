@@ -1,6 +1,6 @@
 import { test, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
-import { getYaleMojiAvatar, getYaleMojiAvatars, withYaleMojiAvatars } from "../build/helpers/yalemojiAvatar.js";
+import { startYaleMojiSync, getYaleMojiAvatar, getYaleMojiAvatars, withYaleMojiAvatars } from "../build/helpers/yalemojiAvatar.js";
 
 const originalEnv = { ...process.env };
 const avatar = {
@@ -137,4 +137,27 @@ test("enriches every search result, from the snapshot and refreshes reused rows"
   ]);
   assert.equal(sql.query.mock.callCount(), 2);
   assert.ok(people.every(person => person.yalemoji === undefined));
+});
+
+test("sync hides only confirmed hairless avatars after a complete lookup", async () => {
+  const users = { a1: avatar, b2: avatar, c3: null, d4: avatar, e5: avatar };
+  const fetch = respond({ users, has_hair: { a1: false, b2: true, c3: false, e5: "false", extra: false } });
+  const writes = [];
+  const sql = {
+    transaction(callback) { return this.done = callback({}); },
+    async query(query, options) {
+      if (query.includes("SELECT id FROM yalemoji_sync")) return [{ id: 1 }];
+      if (query.includes("FROM person")) return Object.keys(users).map(netid => ({ netid }));
+      if (query.includes("INSERT INTO user_profile")) writes.push(options.bind.netids);
+    },
+  };
+  mock.method(globalThis, "setInterval", () => ({ unref() {} }));
+  startYaleMojiSync(sql);
+  await sql.done;
+  assert.equal(JSON.parse(fetch.mock.calls[0].arguments[1].body).include_hair, true);
+  assert.deepEqual(writes, [["a1"]]);
+  fetch.mock.mockImplementation(async () => Response.json({ users: { a1: avatar }, has_hair: { a1: false } }));
+  startYaleMojiSync(sql);
+  await sql.done;
+  assert.equal(writes.length, 1);
 });

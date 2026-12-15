@@ -58,7 +58,7 @@ export async function getYaleMojiAvatar(netid: string): Promise<YaleMojiAvatar |
 	}
 }
 
-export async function getYaleMojiAvatars(netids: string[]): Promise<Map<string, YaleMojiAvatar | null>> {
+export async function getYaleMojiAvatars(netids: string[], withoutHair?: Set<string>): Promise<Map<string, YaleMojiAvatar | null>> {
 	const avatars = new Map<string, YaleMojiAvatar | null>();
 	const key = process.env.YALEMOJI_API_KEY;
 	const normalized = [...new Set(netids.map(netid => netid.trim().toLowerCase()))]
@@ -72,17 +72,18 @@ export async function getYaleMojiAvatars(netids: string[]): Promise<Map<string, 
 			const response = await fetch(new URL("/api/v1/lookup", origin), {
 				method: "POST",
 				headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-				body: JSON.stringify({ netids: batch }),
+				body: JSON.stringify({ netids: batch, include_hair: withoutHair ? true : undefined }),
 				signal: AbortSignal.timeout(3000),
 				redirect: "error",
 			});
 			if(!response.ok) throw new Error(`Yalemoji status ${response.status}`);
-			const { users } = await response.json() as { users?: Record<string, unknown> };
+			const { users, has_hair } = await response.json() as { users?: Record<string, unknown>; has_hair?: Record<string, unknown> };
 			if(!users || typeof users !== "object" || Array.isArray(users)) throw new Error("Invalid Yalemoji lookup response");
 			for(const netid of batch) {
 				if(!Object.hasOwn(users, netid)) continue;
 				const avatar = users[netid] === null ? null : parseAvatar(users[netid]);
 				if(avatar !== undefined) avatars.set(netid, avatar);
+				if(avatar && has_hair?.[netid] === false) withoutHair?.add(netid);
 			}
 		}
 	} catch {
@@ -161,7 +162,8 @@ export function startYaleMojiSync(sql: Sequelize) {
 					SELECT DISTINCT lower(btrim(netid)) AS netid FROM person
 					WHERE school = $school AND lower(btrim(netid)) ~ '^[a-z][a-z0-9]*$' ORDER BY netid
 				`, { bind: { school: YALE_COLLEGE }, type: QueryTypes.SELECT, transaction });
-				const avatars = await getYaleMojiAvatars(rows.map(row => row.netid));
+				const withoutHair = new Set<string>();
+				const avatars = await getYaleMojiAvatars(rows.map(row => row.netid), withoutHair);
 				if(avatars.size !== rows.length) {
 					console.warn("[Yalemoji] Incomplete directory sync. Retaining the previous snapshot.");
 					return;
@@ -172,6 +174,13 @@ export function startYaleMojiSync(sql: Sequelize) {
 					INSERT INTO yalemoji_avatar (netid, avatar)
 					SELECT netid, avatar FROM jsonb_to_recordset(CAST($snapshot AS jsonb)) AS item(netid text, avatar jsonb)
 				`, { bind: { snapshot: JSON.stringify(snapshot) }, transaction });
+				// Missing profiles default to visible. Never undo an existing opt-out.
+				if(withoutHair.size) await sql.query(`
+					INSERT INTO user_profile (netid, show_yalemoji)
+					SELECT unnest(CAST($netids AS text[])), FALSE
+					ON CONFLICT (netid) DO UPDATE SET show_yalemoji = FALSE
+					WHERE user_profile.show_yalemoji IS NOT FALSE
+				`, { bind: { netids: [...withoutHair] }, transaction });
 				return { people: rows.length, avatars: snapshot.length };
 			});
 			if(synced) console.log(`[Yalemoji] Synced ${synced.avatars} avatars across ${synced.people} ${YALE_COLLEGE} directory accounts.`);
