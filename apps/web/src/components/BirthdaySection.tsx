@@ -22,11 +22,9 @@ function CollegeIcon({ collegeCode }: { collegeCode: string }) {
 	return <img src={shield} alt={collegeCode} className={gridStyles.college_shield} />;
 }
 
-export default function BirthdaySection({ people, hasHiddenPeople, onLoadMore, isLoading }: {
+export default function BirthdaySection({ people, hasHiddenPeople }: {
 	people: ResultPerson[];
 	hasHiddenPeople: boolean;
-	onLoadMore?: () => void;
-	isLoading: boolean;
 }) {
 	const [selectedPerson, setSelectedPerson] = useState<Person | null>(null);
 
@@ -116,9 +114,6 @@ export default function BirthdaySection({ people, hasHiddenPeople, onLoadMore, i
 						</div>
 					</div>
 				)}
-				{onLoadMore && <button type="button" className={styles.load_more} onClick={onLoadMore} disabled={isLoading}>
-					{isLoading ? "Loading…" : "Load more birthdays"}
-				</button>}
 			</div>
 			{selectedPerson && (
 				<PersonModal
