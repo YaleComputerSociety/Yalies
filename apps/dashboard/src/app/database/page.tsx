@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
-import { API, PIPELINE_API, YALE_COLLEGE } from "yalies-shared";
+import { API, PIPELINE_API, YALE_COLLEGE, PROFILE_REVIEW_FIELDS, PROFILE_TEXT_LIMIT, blankReviewNames, reviewText, type ReviewCorrections, type ReviewChanges } from "yalies-shared";
 import type {
 	DatabaseOverview,
 	DatabaseStudent,
@@ -140,7 +140,7 @@ export default function DatabasePage() {
 		id: number,
 		status: "approved" | "denied",
 		adminNotes?: string,
-		modifiedChanges?: Record<string, string | number | null>,
+		modifiedChanges?: ReviewCorrections,
 	) => {
 		try {
 			const res = await fetch(
@@ -208,6 +208,21 @@ export default function DatabasePage() {
 	}, [activeTab, fetchStudents, fetchChangeRequests]);
 
 	const handleSaveEdit = async (updated: DatabaseStudent) => {
+		if (!editing) return;
+		// A form can stay open while someone else approves a correction. Send only
+		// fields edited here so an unrelated save cannot restore the old values.
+		const patch: Record<string, unknown> = {};
+		for (const field of Object.keys(updated) as (keyof DatabaseStudent)[]) {
+			if (field === "classes" || field === "linkedin_url" || field === "instagram_url") continue;
+			if (updated[field] !== editing[field]) patch[field] = updated[field];
+		}
+		if (updated.linkedin_url !== editing.linkedin_url || updated.instagram_url !== editing.instagram_url ||
+			JSON.stringify(updated.classes ?? []) !== JSON.stringify(editing.classes ?? [])) {
+			patch.linkedin_url = updated.linkedin_url;
+			patch.instagram_url = updated.instagram_url;
+			patch.classes = updated.classes;
+		}
+		if (!Object.keys(patch).length) { setEditing(null); return; }
 		try {
 			const res = await fetch(
 				`${API_URL}${PIPELINE_API.databaseStudent(updated.id)}`,
@@ -215,57 +230,10 @@ export default function DatabasePage() {
 					method: "PUT",
 					credentials: "include",
 					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						first_name: updated.first_name,
-						last_name: updated.last_name,
-						preferred_name: updated.preferred_name,
-						middle_name: updated.middle_name,
-						title: updated.title,
-						suffix: updated.suffix,
-						pronouns: updated.pronouns,
-						phonetic_name: updated.phonetic_name,
-						name_recording: updated.name_recording,
-						netid: updated.netid,
-						upi: updated.upi,
-						email: updated.email,
-						mailbox: updated.mailbox,
-						phone: updated.phone,
-						fax: updated.fax,
-						school: updated.school,
-						school_code: updated.school_code,
-						year: updated.year,
-						major: updated.major,
-						college: updated.college,
-						college_code: updated.college_code,
-						curriculum: updated.curriculum,
-						birthday: updated.birthday,
-						birth_month: updated.birth_month,
-						birth_day: updated.birth_day,
-						address: updated.address,
-						residence: updated.residence,
-						access_code: updated.access_code,
-						leave: updated.leave,
-						visitor: updated.visitor,
-						organization: updated.organization,
-						organization_code: updated.organization_code,
-						unit: updated.unit,
-						unit_class: updated.unit_class,
-						unit_code: updated.unit_code,
-						postal_address: updated.postal_address,
-						office_building: updated.office_building,
-						office_room: updated.office_room,
-						website: updated.website,
-						profile: updated.profile,
-						cv: updated.cv,
-						education: updated.education,
-						publications: updated.publications,
-						linkedin_url: updated.linkedin_url,
-						instagram_url: updated.instagram_url,
-						classes: updated.classes,
-					}),
+					body: JSON.stringify(patch),
 				}
 			);
-			if (!res.ok) throw new Error(`HTTP ${res.status}`);
+			if (!res.ok) throw new Error(res.status === 400 ? await res.text() : `HTTP ${res.status}`);
 			const saved: DatabaseStudent = await res.json();
 			setStudents((prev) =>
 				prev.map((s) => (s.id === saved.id ? saved : s))
@@ -771,10 +739,10 @@ export default function DatabasePage() {
 												</div>
 											</div>
 										)}
-										{Object.entries(req.requested_changes).filter(([field]) => field !== "image").map(([field, value]) => (
+										{PROFILE_REVIEW_FIELDS.map(({ key: field, label }) => req.requested_changes[field] && (
 											<div key={field} className={styles.changeRow}>
-												<span className={styles.changeField}>{field.replace(/_/g, " ")}</span>
-												<span className={styles.changeValue}>{String(value)}</span>
+												<span className={styles.changeField}>{label}</span>
+												<span className={styles.changeValue}>{req.requested_changes[field]}</span>
 											</div>
 										))}
 									</div>
@@ -1201,6 +1169,10 @@ function EditModal({
 						</div>
 						<F label="Address" value={form.address ?? ""} onChange={(v) => set("address", v || null)} />
 						<div className={styles.formRow}>
+							<F label="State" value={form.address_state ?? ""} onChange={(v) => set("address_state", v || null)} />
+							<F label="Country" value={form.address_country ?? ""} onChange={(v) => set("address_country", v || null)} />
+						</div>
+						<div className={styles.formRow}>
 							<F label="Residence" value={form.residence ?? ""} onChange={(v) => set("residence", v || null)} />
 							<F label="Access Code" value={form.access_code ?? ""} onChange={(v) => set("access_code", v || null)} />
 						</div>
@@ -1348,44 +1320,22 @@ function ReviewRequestModal({
 	onCancel,
 }: {
 	request: DataChangeRequest;
-	onApprove: (notes?: string, modifiedChanges?: Record<string, string | number | null>) => void;
+	onApprove: (notes?: string, modifiedChanges?: ReviewCorrections) => void;
 	onDeny: (notes?: string) => void;
 	onCancel: () => void;
 }) {
 	const [adminNotes, setAdminNotes] = useState("");
-	const [modifiedValues, setModifiedValues] = useState<Record<string, string>>(() => {
-		const init: Record<string, string> = {};
-		for (const [key, value] of Object.entries(request.requested_changes)) {
-			if (key === "image") continue;
-			init[key] = value != null ? String(value) : "";
-		}
-		return init;
-	});
+	const [modifiedValues, setModifiedValues] = useState<ReviewChanges>(() => reviewText(request.requested_changes));
 	const [processing, setProcessing] = useState(false);
 
-	const handleApprove = async (useModified: boolean) => {
+	const invalidNames = blankReviewNames(modifiedValues);
+	const handleApprove = async () => {
+		if (processing || invalidNames.length) return;
 		setProcessing(true);
-		if (useModified) {
-			const modified: Record<string, string | number | null> = {};
-			for (const [key, value] of Object.entries(modifiedValues)) {
-				const trimmed = value.trim();
-				if (trimmed === "") {
-					// Admin cleared the field — send null to blank it, don't drop it.
-					modified[key] = null;
-					continue;
-				}
-				const origType = typeof request.requested_changes[key];
-				if (origType === "number") {
-					const n = parseInt(trimmed, 10);
-					modified[key] = Number.isNaN(n) ? trimmed : n;
-				} else {
-					modified[key] = trimmed;
-				}
-			}
-			await onApprove(adminNotes || undefined, modified);
-		} else {
-			await onApprove(adminNotes || undefined);
-		}
+		const modified = hasModifications ? Object.fromEntries(
+			Object.entries(modifiedValues).map(([key, value]) => [key, value.trim() || null]),
+		) : undefined;
+		await onApprove(adminNotes || undefined, modified);
 		setProcessing(false);
 	};
 
@@ -1395,10 +1345,8 @@ function ReviewRequestModal({
 		setProcessing(false);
 	};
 
-	const hasModifications = Object.entries(modifiedValues).some(([key, value]) => {
-		const original = request.requested_changes[key];
-		return String(original ?? "") !== value;
-	});
+	const hasModifications = PROFILE_REVIEW_FIELDS.some(({ key }) =>
+		modifiedValues[key] !== request.requested_changes[key]);
 	const requestedPhoto = typeof request.requested_changes.image === "string"
 		? request.requested_changes.image
 		: null;
@@ -1433,19 +1381,22 @@ function ReviewRequestModal({
 								</div>
 							</div>
 						)}
-						{Object.entries(request.requested_changes).filter(([field]) => field !== "image").map(([field, value]) => (
+						{PROFILE_REVIEW_FIELDS.map(({ key: field, label }) => request.requested_changes[field] && (
 							<div key={field} className={styles.formRow}>
 								<label className={styles.fieldLabel}>
 									<span className={styles.fieldLabelText}>
-										{field.replace(/_/g, " ")}
+										{label}
 									</span>
 									<div className={styles.reviewFieldRow}>
 										<span className={styles.reviewOriginal}>
-											Requested: <strong>{String(value)}</strong>
+											Requested: <strong>{request.requested_changes[field]}</strong>
 										</span>
 										<input
 											className={styles.fieldInput}
 											type="text"
+											maxLength={PROFILE_TEXT_LIMIT}
+											aria-invalid={invalidNames.some(name => name.key === field)}
+											aria-describedby={invalidNames.some(name => name.key === field) ? `error-${field}` : undefined}
 											value={modifiedValues[field] || ""}
 											onChange={(e) =>
 												setModifiedValues((prev) => ({
@@ -1453,8 +1404,11 @@ function ReviewRequestModal({
 													[field]: e.target.value,
 												}))
 											}
-											placeholder="Modify value (optional)"
+											placeholder="Enter a correction"
 										/>
+										{invalidNames.some(name => name.key === field) && (
+											<span role="alert" id={`error-${field}`} className={styles.error}>{label} cannot be blank.</span>
+										)}
 									</div>
 								</label>
 							</div>
@@ -1481,15 +1435,10 @@ function ReviewRequestModal({
 						<button type="button" className={styles.modalDeleteBtn} onClick={handleDeny} disabled={processing}>
 							{processing ? "..." : "Deny"}
 						</button>
-						{hasModifications ? (
-							<button type="button" className={styles.modalSaveBtn} onClick={() => handleApprove(true)} disabled={processing}>
-								{processing ? "..." : "Approve (Modified)"}
-							</button>
-						) : (
-							<button type="button" className={styles.modalSaveBtn} onClick={() => handleApprove(false)} disabled={processing}>
-								{processing ? "..." : "Approve"}
-							</button>
-						)}
+						<button type="button" className={styles.modalSaveBtn} onClick={handleApprove}
+							disabled={processing || invalidNames.length > 0}>
+							{processing ? "..." : hasModifications ? "Approve (Modified)" : "Approve"}
+						</button>
 					</div>
 				</form>
 			</div>

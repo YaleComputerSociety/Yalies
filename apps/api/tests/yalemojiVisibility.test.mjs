@@ -53,7 +53,7 @@ test("saving visibility persists both values and unrelated edits preserve the op
   assert.equal(query.mock.callCount(), 3);
 });
 
-test("cached searches refresh visibility after opt-out, opt-in and profile deletion while keeping backgrounds and suppressing private avatar URLs", async () => {
+test("cached searches refresh visibility with and without a profile while keeping backgrounds and suppressing private avatar URLs", async () => {
   process.env.YALEMOJI_API_KEY = "test-key";
   const avatar = {
     version: 1,
@@ -71,7 +71,7 @@ test("cached searches refresh visibility after opt-out, opt-in and profile delet
   }]);
   mock.method(UserProfileModel, "findAll", async () => profiles);
   mock.method(ProfileLikeModel, "findAll", async () => []);
-  const router = new PeopleRouter();
+  const router = new PeopleRouter(undefined, async () => ({ roster: "0", majors: "0" }));
   const req = { body: {}, headers: { authorization: "test" }, netid: "visibility-viewer" };
   const search = async (visible = true) => {
     const res = response();

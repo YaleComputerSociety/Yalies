@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import type { ResultPerson } from "@/helpers/yalemojiOrdering";
-import { Person } from "yalies-shared";
+import { Person, formatHometown } from "yalies-shared";
 import styles from "./peoplegrid.module.scss";
 import PersonModal from "./PersonModal";
 import CardContactActions from "./CardContactActions";
@@ -14,7 +14,6 @@ import SaveToListButton from "./SaveToListButton";
 import { getSavedEntry, useSavedLists } from "@/hooks/useSavedLists";
 import { formatCardCollegeYear, formatCardMajor } from "@/helpers/cardLabels";
 import MajorIcon from "./MajorIcon";
-import { getMajorIconKind } from "@/helpers/majorIconKind";
 
 function CollegeIcon({ collegeCode }: { collegeCode: string }) {
 	const shield = COLLEGE_SHIELDS[collegeCode];
@@ -28,14 +27,6 @@ function LoadingIcon() {
 			<img src="/logo.svg" alt="Loading" className={styles.loading_icon} />
 		</div>
 	);
-}
-
-function formatHometown(person: Person) {
-	if(!person.address) return "";
-	return person.address
-		.replace(/\s+\d{5}(?:-\d{4})?\b/g, "")
-		.replace(/[,\s]+$/, "")
-		.trim();
 }
 
 export default function PeopleGrid({
@@ -91,7 +82,7 @@ export default function PeopleGrid({
 				</div>
 			),
 			person.major && person.major.trim().toLowerCase() !== "undeclared" && (
-				<div key="major" className={`${styles.row} ${styles.major_row}`} data-major-icon={getMajorIconKind(person.major)}>
+				<div key="major" className={styles.row}>
 					<MajorIcon major={person.major} />
 					<span title={person.major}>{formatCardMajor(person.major)}</span>
 				</div>

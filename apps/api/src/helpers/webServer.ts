@@ -131,12 +131,8 @@ export default class WebServer {
 		}
 
 		const filtersRouter = new FiltersRouter();
-		const filtersCacheMiddleware = (req: express.Request, res: express.Response, next: express.NextFunction) => {
-			res.set("Cache-Control", "public, max-age=300");
-			next();
-		};
-		this.#app.use(API_ROUTES.filters, filtersCacheMiddleware, filtersRouter.getRouter());
-		this.#app.use("/v2/filters", filtersCacheMiddleware, filtersRouter.getRouter());
+		this.#app.use(API_ROUTES.filters, filtersRouter.getRouter());
+		this.#app.use("/v2/filters", filtersRouter.getRouter());
 
 		const apiKeyRouter = new APIKeyRouter();
 		this.#app.use(API_ROUTES.apiKeys, apiKeyRouter.getRouter());

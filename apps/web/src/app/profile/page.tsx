@@ -8,14 +8,14 @@ import { subscribeYaleMojiAccess } from "@/hooks/yalemojiCache";
 import Button from "@/components/Button";
 import { Lexend_Deca } from "next/font/google";
 import { useEffect, useRef, useState } from "react";
-import { Person, UserProfile, API } from "yalies-shared";
+import { Person, UserProfile, API, formatHometown, type DirectoryVisibility, type ProfileChanges, type ProfileChangeResult } from "yalies-shared";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 
-import { faGraduationCap, faBook, faHouse, faBuilding, faUser, faGear, faTrash, faPen, faCamera, faCloudArrowUp, faXmark } from "@fortawesome/free-solid-svg-icons";
+import { faGraduationCap, faHouse, faBuilding, faUser, faGear, faCamera, faCloudArrowUp, faXmark } from "@fortawesome/free-solid-svg-icons";
 
-import { useRouter } from "next/navigation";
 import { getProfile, invalidateProfileCache, type PendingPhotoRequest } from "@/hooks/useProfileCache";
 import { invalidateHomeCache } from "@/hooks/useHomeCache";
+import MajorIcon from "@/components/MajorIcon";
 import ChangeRequestModal from "@/components/ChangeRequestModal";
 import EmailCopyButton from "@/components/EmailCopyButton";
 import DiscoveryCards, { MissingAvatarInsights } from "./DiscoveryCards";
@@ -26,7 +26,6 @@ const logoFont = Lexend_Deca({ subsets: ["latin"] });
 
 export default function ProfilePage() {
 	const { setAuthenticated } = useSession();
-	const router = useRouter();
 	const [isUnauthenticated, setUnauthenticated] = useState(false);
 	const [profile, setProfile] = useState<UserProfile | null>(null);
 	const [access, setAccess] = useState<"allowed" | "missing" | "error" | "loading">("loading");
@@ -34,21 +33,21 @@ export default function ProfilePage() {
 	useEffect(() => {
 		if(netid) return subscribeYaleMojiAccess(netid, setAccess);
 	}, [netid]);
+	const [visibility, setVisibility] = useState<DirectoryVisibility>({ school: true, major: true, location: true });
+	const [savingField, setSavingField] = useState<keyof DirectoryVisibility | null>(null);
+	const [visibilityError, setVisibilityError] = useState("");
 	const [person, setPerson] = useState<Person | null>(null);
 	const [linkedinUrl, setLinkedinUrl] = useState("");
 	const [instagramUrl, setInstagramUrl] = useState("");
 	const [isSaving, setIsSaving] = useState(false);
 	const [saveMessage, setSaveMessage] = useState("");
-	const [settingsOpen, setSettingsOpen] = useState(false);
-	const [deleteStep, setDeleteStep] = useState(0);
-	const [showDataChangeBanner, setShowDataChangeBanner] = useState(false);
+	const [changeMessage, setChangeMessage] = useState("");
 	const [showChangeRequestModal, setShowChangeRequestModal] = useState(false);
 	const [selectedPhoto, setSelectedPhoto] = useState<File | null>(null);
 	const [photoPreview, setPhotoPreview] = useState("");
 	const [photoUploading, setPhotoUploading] = useState(false);
 	const [photoMessage, setPhotoMessage] = useState("");
 	const [photoRequest, setPhotoRequest] = useState<PendingPhotoRequest | null>(null);
-	const settingsRef = useRef<HTMLDivElement>(null);
 	const fileInputRef = useRef<HTMLInputElement>(null);
 
 	const applyProfileData = (
@@ -57,6 +56,7 @@ export default function ProfilePage() {
 		pendingPhotoRequest: PendingPhotoRequest | null,
 	) => {
 		setProfile(data);
+		if(data.directory_visibility) setVisibility(data.directory_visibility);
 		setLinkedinUrl(data.linkedin_url ?? "");
 		setInstagramUrl(data.instagram_url ?? "");
 		if(personData) {
@@ -78,6 +78,28 @@ export default function ProfilePage() {
 			setUnauthenticated(true);
 		} catch(e) {
 			console.error(e);
+		}
+	};
+
+	const changeVisibility = async (field: keyof DirectoryVisibility, visible: boolean) => {
+		if(savingField) return;
+		setSavingField(field);
+		setVisibilityError("");
+		try {
+			const response = await fetch(`${API_URL}${API.profileMeVisibility}`, {
+				method: "PUT", credentials: "include", headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ field, visible }),
+			});
+			if(!response.ok) throw new Error();
+			const saved: DirectoryVisibility = await response.json();
+			if(saved[field] !== visible) throw new Error();
+			setVisibility(saved);
+			invalidateProfileCache();
+			invalidateHomeCache();
+		} catch {
+			setVisibilityError(`Could not confirm ${field} visibility. Please try again.`);
+		} finally {
+			setSavingField(null);
 		}
 	};
 
@@ -142,22 +164,17 @@ export default function ProfilePage() {
 	}, []);
 
 	useEffect(() => {
-		const handleClickOutside = (e: MouseEvent) => {
-			if(settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
-				setSettingsOpen(false);
-				setDeleteStep(0);
-			}
-		};
-		document.addEventListener("mousedown", handleClickOutside);
-		return () => document.removeEventListener("mousedown", handleClickOutside);
-	}, []);
+		if(!changeMessage) return;
+		const timer = window.setTimeout(() => setChangeMessage(""), 3000);
+		return () => window.clearTimeout(timer);
+	}, [changeMessage]);
 
 	const handleRequestDataChange = () => {
-		setSettingsOpen(false);
+		setChangeMessage("");
 		setShowChangeRequestModal(true);
 	};
 
-	const handleSubmitChangeRequest = async (changes: Record<string, string | number | null>) => {
+	const handleSubmitChangeRequest = async (changes: ProfileChanges) => {
 		const response = await fetch(
 			`${API_URL}${API.profileMeChangeRequest}`,
 			{
@@ -171,32 +188,17 @@ export default function ProfilePage() {
 			const text = await response.text();
 			throw new Error(text || `Error ${response.status}`);
 		}
+		const { published_major, request_id }: ProfileChangeResult = await response.json();
+		if(published_major) {
+			setPerson(current => current && { ...current, major: published_major });
+			invalidateProfileCache();
+			invalidateHomeCache();
+		}
 		setShowChangeRequestModal(false);
-		setShowDataChangeBanner(true);
-		setTimeout(() => setShowDataChangeBanner(false), 3000);
-	};
-
-	const handleDeleteClick = async () => {
-		if(deleteStep === 0) {
-			setDeleteStep(1);
-			return;
-		}
-		if(deleteStep === 1) {
-			setDeleteStep(2);
-			return;
-		}
-		try {
-			const response = await fetch(`${API_URL}${API.profileMe}`, {
-				method: "DELETE",
-				credentials: "include",
-			});
-			if(response.ok) {
-				invalidateProfileCache();
-				router.push("/");
-			}
-		} catch(e) {
-			console.error(e);
-		}
+		setChangeMessage([
+			published_major && "Your major has been updated.",
+			request_id && (published_major ? "Your other changes were submitted for review." : "Your changes were submitted for review."),
+		].filter(Boolean).join(" "));
 	};
 
 	const clearSelectedPhoto = () => {
@@ -289,6 +291,7 @@ export default function ProfilePage() {
 		);
 	}
 
+	const hometown = person && formatHometown(person);
 	const displayName = person
 		? `${person.preferred_name || person.first_name} ${person.last_name}`
 		: profile?.netid ?? "";
@@ -296,8 +299,8 @@ export default function ProfilePage() {
 	return (
 		<>
 			<div id={styles.profile_page} className={logoFont.className}>
-				{showDataChangeBanner && (
-					<div className={styles.banner}>Your change request has been submitted!</div>
+				{changeMessage && (
+					<div className={styles.banner} role="status">{changeMessage}</div>
 				)}
 				{showChangeRequestModal && (
 					<ChangeRequestModal
@@ -311,36 +314,15 @@ export default function ProfilePage() {
 					<section className={styles.information_section} aria-labelledby="information-heading">
 						<h2 id="information-heading">Your information</h2>
 						<div className={styles.person_card}>
-							<div className={styles.settings_container} ref={settingsRef}>
-								<button
-									className={styles.settings_button}
-									aria-label="Profile settings"
-									aria-expanded={settingsOpen}
-									onClick={() => { setSettingsOpen(!settingsOpen); setDeleteStep(0); }}
-								>
-									<FontAwesomeIcon icon={faGear} />
-								</button>
-								{settingsOpen && (
-									<div className={styles.settings_dropdown}>
-										<button
-											className={styles.data_change_button}
-											onClick={handleRequestDataChange}
-										>
-											<FontAwesomeIcon icon={faPen} />
-											<span>Request Info Update</span>
-										</button>
-										<button
-											className={styles.delete_button}
-											onClick={handleDeleteClick}
-										>
-											<FontAwesomeIcon icon={faTrash} />
-											{deleteStep === 0 && <span>Delete Profile</span>}
-											{deleteStep === 1 && <span>Are you sure?</span>}
-											{deleteStep === 2 && <span>Click again to confirm</span>}
-										</button>
-									</div>
-								)}
-							</div>
+							<button
+								type="button"
+								className={styles.settings_button}
+								aria-label="Request Info Update"
+								aria-haspopup="dialog"
+								onClick={handleRequestDataChange}
+							>
+								<FontAwesomeIcon icon={faGear} />
+							</button>
 
 							<div className={styles.card_header}>
 								<div className={styles.photo_section}>
@@ -401,24 +383,22 @@ export default function ProfilePage() {
 												<span>Class of {person.year}</span>
 											</div>
 										)}
-										{person?.school && (
-											<div className={styles.info_row}>
-												<FontAwesomeIcon icon={faBuilding} />
-												<span>{person.school}</span>
+										{([
+											{ field: "school", text: person?.school, icon: <FontAwesomeIcon icon={faBuilding} /> },
+											{ field: "major", text: person?.major, icon: person?.major && <MajorIcon major={person.major} /> },
+											{ field: "location", text: hometown, icon: <FontAwesomeIcon icon={faHouse} /> },
+										] as const).map(({ field, text, icon }) => text && (
+											<div key={field} className={styles.info_row} data-hidden={!visibility[field]}>
+												{icon}
+												<span>{text}</span>
+												<label className={styles.yalemoji_toggle} title={`Show my ${field} publicly`}>
+													<input type="checkbox" role="switch" aria-label={`Show my ${field} publicly`}
+														checked={visibility[field]} disabled={savingField !== null}
+														onChange={event => void changeVisibility(field, event.target.checked)} />
+												</label>
 											</div>
-										)}
-										{person?.major && (
-											<div className={styles.info_row}>
-												<FontAwesomeIcon icon={faBook} />
-												<span>{person.major}</span>
-											</div>
-										)}
-										{person?.address && (
-											<div className={styles.info_row}>
-												<FontAwesomeIcon icon={faHouse} />
-												<span>{person.address}</span>
-											</div>
-										)}
+										))}
+										{visibilityError && <span role="alert" className={styles.field_error}>{visibilityError}</span>}
 									</div>
 								</div>
 							</div>

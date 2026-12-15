@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { configDotenv } from "dotenv";
 configDotenv({ path: fileURLToPath(new URL("../../../.config/internal/.env.data-pipeline", import.meta.url)), override: true });
 
+import { readDirectoryOverrides } from "./helpers/directoryOverrides.js";
 import { Sequelize, QueryTypes } from "sequelize";
 import {
 	YALE_COLLEGE,
@@ -229,7 +230,7 @@ function computeFixes(issues: Issue[]): Fix[] {
 	return fixes;
 }
 
-async function applyFixes(sequelize: Sequelize, fixes: Fix[]): Promise<number> {
+async function applyFixes(sequelize: Sequelize, fixes: Fix[], versions: Map<number, string>): Promise<number> {
 
 	const byId = new Map<number, Fix[]>();
 	for (const fix of fixes) {
@@ -240,18 +241,18 @@ async function applyFixes(sequelize: Sequelize, fixes: Fix[]): Promise<number> {
 	let applied = 0;
 	for (const [id, idFixes] of byId) {
 		const sets: string[] = [];
-		const replacements: Record<string, unknown> = { id };
+		const replacements: Record<string, unknown> = { id, version: versions.get(id) };
 
 		for (const fix of idFixes) {
 			sets.push(`${fix.field} = :${fix.field}`);
 			replacements[fix.field] = fix.new_value;
 		}
 
-		await sequelize.query(
-			`UPDATE person SET ${sets.join(", ")} WHERE id = :id`,
-			{ replacements },
+		const [, affected] = await sequelize.query(
+			`UPDATE person SET ${sets.join(", ")} WHERE id = :id AND xmin::text = :version`,
+			{ replacements, type: QueryTypes.UPDATE },
 		);
-		applied++;
+		applied += affected;
 	}
 
 	return applied;
@@ -276,7 +277,7 @@ async function main() {
 		console.log("Connected to database\n");
 
 		const people = await sequelize.query(
-			`SELECT id, netid, first_name, last_name, major, address, address_state, address_country, college, year
+			`SELECT id, netid, first_name, last_name, major, address, address_state, address_country, college, year, xmin::text AS version
 			 FROM person WHERE school = '${YALE_COLLEGE}' OR school_code = '${YALE_COLLEGE_CODE}'`,
 			{ type: QueryTypes.SELECT },
 		) as unknown as Record<string, unknown>[];
@@ -319,7 +320,10 @@ async function main() {
 			}
 		}
 
-		const fixes = computeFixes(issues);
+		const overrides = await readDirectoryOverrides(sequelize);
+		const versions = new Map(people.map(row => [Number(row.id), String(row.version)]));
+		const protectedFields = new Map(people.map(row => [Number(row.id), overrides.get(String(row.netid ?? "").toLowerCase())]));
+		const fixes = computeFixes(issues).filter(fix => !Object.hasOwn(protectedFields.get(fix.id) ?? {}, fix.field));
 		const fixableCount = new Set(fixes.map(f => f.id)).size;
 		console.log(`\n${"=".repeat(60)}`);
 		console.log(`  ${fixableCount} students can be auto-fixed (${fixes.length} field updates)`);
@@ -327,7 +331,7 @@ async function main() {
 
 		if (doFix && fixes.length > 0) {
 			console.log("\nApplying fixes...");
-			const applied = await applyFixes(sequelize, fixes);
+			const applied = await applyFixes(sequelize, fixes, versions);
 			console.log(`Done. Updated ${applied} students.`);
 		} else if (dryRun) {
 			console.log("\nDry run — no changes made. Use --fix to apply.");

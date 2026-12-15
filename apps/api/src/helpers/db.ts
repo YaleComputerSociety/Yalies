@@ -1,3 +1,6 @@
+import { directoryVisibilitySql } from "./directoryVisibility.js";
+import { DIRECTORY_REVISION_SQL } from "./directoryRevision.js";
+import { DIRECTORY_OVERRIDE_SCHEMA_SQL } from "yalies-shared";
 import { positiveIntegerEnv } from "./loadControl.js";
 import { Sequelize } from "sequelize";
 import PersonModel from "./models/PersonModel.js";
@@ -37,7 +40,31 @@ export const RECENTS_SETUP_SQL = `
 	);
 	ALTER TABLE recents ADD COLUMN IF NOT EXISTS search_mode TEXT;
 	ALTER TABLE recents ADD COLUMN IF NOT EXISTS results TEXT[];
+	ALTER TABLE recents ADD COLUMN IF NOT EXISTS timestamp TIMESTAMPTZ;
+	ALTER TABLE recents ADD COLUMN IF NOT EXISTS request_hash TEXT;
 	CREATE INDEX IF NOT EXISTS recents_results_gin ON recents USING gin (results);
+	CREATE INDEX IF NOT EXISTS recents_request_time ON recents (request_hash, timestamp)
+		WHERE request_hash IS NOT NULL;
+
+	-- Different workers can miss the same page concurrently. Only serialize
+	-- identical viewer/page requests, without storing the filters themselves.
+	CREATE OR REPLACE FUNCTION record_directory_search(
+		viewer TEXT, term TEXT, mode TEXT, matches TEXT[], request_id TEXT, ttl_ms INTEGER
+	) RETURNS INTEGER AS $$
+	DECLARE age_ms INTEGER;
+	BEGIN
+		PERFORM pg_advisory_xact_lock(hashtextextended(request_id, 0));
+		SELECT GREATEST(0, EXTRACT(EPOCH FROM (NOW() - timestamp)) * 1000)::INTEGER
+			INTO age_ms FROM recents WHERE request_hash = request_id
+				AND timestamp > NOW() - ttl_ms * INTERVAL '1 millisecond'
+			ORDER BY timestamp DESC LIMIT 1;
+		IF FOUND THEN RETURN age_ms; END IF;
+		INSERT INTO recents (netid, name, query, search_mode, results, request_hash, timestamp)
+		VALUES (viewer, (SELECT concat_ws(' ', first_name, last_name) FROM person
+			WHERE LOWER(netid) = LOWER(viewer) LIMIT 1), term, mode, matches, request_id, NOW());
+		RETURN 0;
+	END;
+	$$ LANGUAGE plpgsql;
 `;
 
 export default class DB {
@@ -61,6 +88,8 @@ export default class DB {
 		try {
 			await this.#sql.query(NAME_SEARCH_SETUP_SQL);
 			await this.#sql.query(NOTIFICATION_SCHEMA_SQL);
+			await this.#sql.query(DIRECTORY_OVERRIDE_SCHEMA_SQL);
+			await this.#sql.query(DIRECTORY_REVISION_SQL);
 			await this.#sql.query(`
 				CREATE OR REPLACE FUNCTION first_last_name(text, text)
 				RETURNS text AS $$
@@ -100,9 +129,10 @@ export default class DB {
 			`);
 			await this.#sql.query(`
 				ALTER TABLE person
-				ADD COLUMN IF NOT EXISTS address_state VARCHAR(10),
+				ADD COLUMN IF NOT EXISTS address_state VARCHAR(255),
 				ADD COLUMN IF NOT EXISTS address_country VARCHAR(255);
 			`);
+			await this.#sql.query(directoryVisibilitySql());
 			await this.#sql.query(`
 				CREATE INDEX IF NOT EXISTS idx_person_school ON person (school);
 				CREATE INDEX IF NOT EXISTS idx_person_year ON person (year);
@@ -110,6 +140,7 @@ export default class DB {
 				CREATE INDEX IF NOT EXISTS idx_person_major ON person (major);
 				CREATE INDEX IF NOT EXISTS idx_person_address_country ON person (address_country);
 				CREATE INDEX IF NOT EXISTS idx_person_netid ON person (netid);
+				CREATE INDEX IF NOT EXISTS idx_person_netid_lower ON person (LOWER(netid));
 				CREATE INDEX IF NOT EXISTS idx_person_image_null ON person ((image IS NULL));
 			`);
 			await this.#sql.query(`

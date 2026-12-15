@@ -2,12 +2,11 @@
 import { API_URL, COLLEGE_SHIELDS } from "@/consts";
 
 import { useEffect, useState, useRef } from "react";
-import { Person, UserProfile, API } from "yalies-shared";
+import { Person, UserProfile, API, formatHometown } from "yalies-shared";
 import styles from "./personmodal.module.scss";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { IconProp } from "@fortawesome/fontawesome-svg-core";
 import {
-	faBook,
 	faCake,
 	faGraduationCap,
 	faHouse,
@@ -17,6 +16,7 @@ import {
 	faXmark,
 } from "@fortawesome/free-solid-svg-icons";
 import { faLinkedin, faInstagram } from "@fortawesome/free-brands-svg-icons";
+import MajorIcon from "./MajorIcon";
 import SaveToListButton from "./SaveToListButton";
 import EmailCopyButton, { CopyButton } from "./EmailCopyButton";
 import { normalizeExternalUrl } from "@/utils/externalUrl";
@@ -33,6 +33,7 @@ export default function PersonModal({
 	onClose: () => void;
 	currentListId?: number;
 }) {
+	const hometown = formatHometown(person);
 	const [userProfile, setUserProfile] = useState<UserProfile | null>(person.user_profile ?? null);
 	const [isVisible, setIsVisible] = useState(false);
 	const backdropRef = useRef<HTMLDivElement>(null);
@@ -192,14 +193,14 @@ export default function PersonModal({
 							)}
 							{person.major && (
 								<div className={styles.info_row}>
-									<FontAwesomeIcon icon={faBook} />
+									<MajorIcon major={person.major} />
 									<span>{person.major}</span>
 								</div>
 							)}
-							{person.address && (
+							{hometown && (
 								<div className={styles.info_row}>
 									<FontAwesomeIcon icon={faHouse} />
-									<span>{person.address}</span>
+									<span>{hometown}</span>
 								</div>
 							)}
 							{birthdayString && (

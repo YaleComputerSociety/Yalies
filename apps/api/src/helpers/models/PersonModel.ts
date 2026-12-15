@@ -58,7 +58,7 @@ export default class PersonModel extends Model {
 	declare publications: string;
 
 	static initModel(sequelize: Sequelize) {
-		PersonModel.init({
+		this.init({
 
 			id: { type: DataTypes.INTEGER, primaryKey: true },
 			netid: { type: DataTypes.STRING },
@@ -113,9 +113,10 @@ export default class PersonModel extends Model {
 			publications: { type: DataTypes.STRING },
 		}, {
 			sequelize,
-			tableName: "person",
+			tableName: this === PersonModel ? "person" : "directory_person",
 			...SEQUELIZE_DEFINITION_OPTIONS,
 		});
+		if(this === PersonModel) DirectoryPerson.initModel(sequelize);
 	}
 
 	public toSanitizedObject(): Person {
@@ -174,3 +175,6 @@ export default class PersonModel extends Model {
 		};
 	}
 };
+
+// Public queries read masked columns before filtering, ranking or paginating.
+export class DirectoryPerson extends PersonModel {}
