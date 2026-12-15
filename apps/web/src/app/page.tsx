@@ -23,6 +23,7 @@ import { appendPeopleBatch, orderByPhoto, prepareResults } from "@/helpers/yalem
 
 const RESULT_LABEL_WORDS = ["students", "people", "Yalies", "bulldogs"];
 const PAGE_SIZE = 20;
+const BIRTHDAY_PAGE_SIZE = 100;
 const BROWSE_RANDOM_SEED_MAX = 2_147_483_646;
 const DEFAULT_FILTERS: Record<string, string[]> = {
 	school: [YALE_COLLEGE],
@@ -62,9 +63,7 @@ export default function HomePage() {
 	const birthdaySeed = birthdayDate.getFullYear() * 10000 + (birthdayDate.getMonth() + 1) * 100 + birthdayDate.getDate();
 	const cachedBirthdays = homeCache?.birthdaySeed === birthdaySeed ? homeCache : null;
 	const [birthdayPeople, setBirthdayPeople] = useState<Person[]>(cachedBirthdays?.birthdayPeople ?? []);
-	const [birthdayNextPage, setBirthdayNextPage] = useState(cachedBirthdays ? cachedBirthdays.birthdayNextPage : 0);
 	const [loadInitialBirthdays] = useState(!cachedBirthdays?.birthdayPeople.length || Boolean(cachedBirthdays.hasHiddenBirthdays));
-	const [isLoadingBirthdays, setIsLoadingBirthdays] = useState(false);
 	const [hasHiddenBirthdays, setHasHiddenBirthdays] = useState(cachedBirthdays?.hasHiddenBirthdays ?? false);
 	const [hasReachedEnd, setHasReachedEnd] = useState(homeCache?.hasReachedEnd ?? false);
 	const [currentPage, setCurrentPage] = useState(homeCache?.currentPage ?? 0);
@@ -246,54 +245,58 @@ export default function HomePage() {
 	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [hasReachedEnd, filters, query, searchMode, currentPage, browseSeed, setAuthenticated]);
 
-	const getTodaysBirthdays = useCallback(async (page: number) => {
+	const getTodaysBirthdays = useCallback(async () => {
 		const requestVersion = ++birthdayRequestVersion.current;
-		setIsLoadingBirthdays(true);
 		const month = birthdayDate.getMonth() + 1;
 		const day = birthdayDate.getDate();
 		try {
-			const response = await fetch(`${API_URL}${API.people}`, {
-				method: "POST",
-				credentials: "include",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					filters: { school: YALE_COLLEGE, birth_day: day, birth_month: month },
-					yalemoji_browse: true,
-					random_seed: birthdaySeed,
-					page,
-					page_size: PAGE_SIZE,
-				}),
-			});
-			if(requestVersion !== birthdayRequestVersion.current) return;
-			if(response.status === 401) {
-				setUnauthenticated(true);
-				return;
+			let birthdays: Person[] = [];
+			let hidden = false;
+			// The API applies Yalemoji access before pagination. Load every permitted page.
+			for(let page = 0; ; page++) {
+				const response = await fetch(`${API_URL}${API.people}`, {
+					method: "POST",
+					credentials: "include",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						filters: { school: YALE_COLLEGE, birth_day: day, birth_month: month },
+						yalemoji_browse: true,
+						random_seed: birthdaySeed,
+						page,
+						page_size: BIRTHDAY_PAGE_SIZE,
+					}),
+				});
+				if(requestVersion !== birthdayRequestVersion.current) return;
+				if(response.status === 401) {
+					setUnauthenticated(true);
+					return;
+				}
+				if(response.status === 403) {
+					window.location.href = "/forbidden";
+					return;
+				}
+				if(!response.ok) throw new Error(`Birthday lookup failed with status ${response.status}`);
+				const newPeople: Person[] = await response.json();
+				if(requestVersion !== birthdayRequestVersion.current) return;
+				hidden ||= response.headers.get("X-Yalies-Hidden-Birthdays") === "true";
+				birthdays = appendPeopleBatch(birthdays, newPeople);
+				if(newPeople.length < BIRTHDAY_PAGE_SIZE) break;
 			}
-			if(response.status === 403) {
-				window.location.href = "/forbidden";
-				return;
-			}
-			if(!response.ok) throw new Error(`Birthday lookup failed with status ${response.status}`);
-			const newPeople: Person[] = await response.json();
+			const results = await prepareResults(birthdays);
 			if(requestVersion !== birthdayRequestVersion.current) return;
-			const results = await prepareResults(newPeople);
-			if(requestVersion !== birthdayRequestVersion.current) return;
-			setHasHiddenBirthdays(response.headers.get("X-Yalies-Hidden-Birthdays") === "true");
-			setBirthdayPeople(previous => mergeResults(page === 0 ? [] : previous, results));
-			setBirthdayNextPage(newPeople.length === PAGE_SIZE ? page + 1 : null);
+			setHasHiddenBirthdays(hidden);
+			setBirthdayPeople(results);
 		} catch(error) {
 			console.error(error);
-		} finally {
-			if(requestVersion === birthdayRequestVersion.current) setIsLoadingBirthdays(false);
 		}
 	}, [birthdayDate, birthdaySeed]);
 
 	useEffect(() => {
-		if(loadInitialBirthdays) void getTodaysBirthdays(0);
+		if(loadInitialBirthdays) void getTodaysBirthdays();
 	}, [getTodaysBirthdays, loadInitialBirthdays]);
 
 	useEffect(() => {
-		if(previousViewerMissingYaleMoji.current && !viewerMissingYaleMoji) void getTodaysBirthdays(0);
+		if(previousViewerMissingYaleMoji.current && !viewerMissingYaleMoji) void getTodaysBirthdays();
 		previousViewerMissingYaleMoji.current = viewerMissingYaleMoji;
 	}, [getTodaysBirthdays, viewerMissingYaleMoji]);
 
@@ -318,7 +321,6 @@ export default function HomePage() {
 			setHomeCache({
 				people,
 				birthdayPeople,
-				birthdayNextPage,
 				birthdaySeed,
 				hasHiddenBirthdays,
 				filters,
@@ -329,7 +331,7 @@ export default function HomePage() {
 				browseSeed,
 			});
 		}
-	}, [people, birthdayPeople, birthdayNextPage, birthdaySeed, hasHiddenBirthdays, filters, query, searchMode, currentPage, hasReachedEnd, browseSeed, isSearching]);
+	}, [people, birthdayPeople, birthdaySeed, hasHiddenBirthdays, filters, query, searchMode, currentPage, hasReachedEnd, browseSeed, isSearching]);
 
 	if(isUnauthenticated) {
 		return (
@@ -542,8 +544,6 @@ export default function HomePage() {
 			{showBirthdays && <BirthdaySection
 				people={visibleBirthdays}
 				hasHiddenPeople={hasHiddenBirthdays}
-				isLoading={isLoadingBirthdays}
-				onLoadMore={birthdayNextPage === null ? undefined : () => void getTodaysBirthdays(birthdayNextPage)}
 			/>}
 			<PeopleGrid
 				people={people}
