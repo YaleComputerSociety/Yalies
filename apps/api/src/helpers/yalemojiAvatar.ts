@@ -134,13 +134,13 @@ const visibilityTier = `COALESCE((
 	SELECT CASE WHEN profile.show_yalemoji IS FALSE THEN 1 ELSE 0 END
 	FROM yalemoji_avatar AS avatar
 	LEFT JOIN user_profile AS profile ON profile.netid = avatar.netid
-	WHERE avatar.netid = lower(btrim("PersonModel"."netid"))
+	WHERE avatar.netid = lower(btrim("DirectoryPerson"."netid"))
 ), 2)`;
 
 export const YALEMOJI_SEARCH_RANK = Sequelize.literal(visibilityTier);
 // Two positions per visibility tier: a photo URL first, then a missing photo.
 export const CARD_SEARCH_RANK = Sequelize.literal(`${visibilityTier} * 2
-	+ CASE WHEN NULLIF(btrim("PersonModel"."image"), '') IS NULL THEN 1 ELSE 0 END`);
+	+ CASE WHEN NULLIF(btrim("DirectoryPerson"."image"), '') IS NULL THEN 1 ELSE 0 END`);
 
 export function startYaleMojiSync(sql: Sequelize) {
 	if(!process.env.YALEMOJI_API_KEY) return;

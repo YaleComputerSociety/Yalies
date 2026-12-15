@@ -22,6 +22,7 @@ export type DropdownSubMenu = {
 };
 
 type DropdownProps = {
+	onOpen?: () => void;
 	label: string;
 	options: DropdownOption[];
 	value: string[];
@@ -272,7 +273,10 @@ export default function Dropdown(props: DropdownProps) {
 	return (
 		<div className={styles.dropdown_container}>
 			<div className={`${styles.dropdown_button} ${itemsSelected ? styles.selected : ""} ${allExcluded ? styles.excluded : ""} ${dropdownActive ? styles.active : ""}`}>
-				<button ref={triggerRef} type="button" className={styles.dropdown_toggle} onClick={() => setDropdownActive(open => !open)} aria-label={`${label}: ${textDisplay}`} aria-haspopup="dialog" aria-expanded={dropdownActive} aria-controls={dropdownActive ? id : undefined}>
+				<button ref={triggerRef} type="button" className={styles.dropdown_toggle} onClick={() => {
+					if(!dropdownActive) props.onOpen?.();
+					setDropdownActive(open => !open);
+				}} aria-label={`${label}: ${textDisplay}`} aria-haspopup="dialog" aria-expanded={dropdownActive} aria-controls={dropdownActive ? id : undefined}>
 					{textDisplay}{!itemsSelected && <FontAwesomeIcon icon={faCaretUp} />}
 				</button>
 				{itemsSelected && <button type="button" className={styles.clear_filter} aria-label={`Clear ${label} filter`} onClick={() => {

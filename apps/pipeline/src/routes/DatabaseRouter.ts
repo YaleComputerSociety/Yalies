@@ -2,8 +2,11 @@ import { Router, Request, Response, NextFunction } from "express";
 import { Sequelize, QueryTypes, Transaction } from "sequelize";
 import multer from "multer";
 import { Storage } from "@google-cloud/storage";
-import { parseLocation } from "../parseLocation.js";
-import { YALE_COLLEGE, YALE_COLLEGE_CODE } from "yalies-shared";
+import { directoryLocation, saveDirectoryOverrides } from "../helpers/directoryOverrides.js";
+import {
+	YALE_COLLEGE, YALE_COLLEGE_CODE, PROFILE_REVIEW_FIELDS, PROFILE_TEXT_LIMIT, isReviewField,
+	reviewText, blankReviewNames, ALLOWED_MAJORS, DIRECTORY_FIELDS, type DirectoryOverrides, type DataChangeRequest,
+} from "yalies-shared";
 
 const GCS_BUCKET_NAME = "yalies-photos";
 // Use an explicit key file only when configured (local dev); otherwise rely on
@@ -12,6 +15,21 @@ const GCS_KEY_FILENAME = process.env.GOOGLE_APPLICATION_CREDENTIALS;
 const PUBLIC_BUCKET_PREFIX = `https://storage.googleapis.com/${GCS_BUCKET_NAME}/`;
 const PENDING_PHOTO_PREFIX = "pending-profile-photos/";
 const APPROVED_PHOTO_PREFIX = "profile-photos/";
+
+// Project historical requests without rewriting their original payload. Filtering here
+// keeps pagination, badge counts and resolution by ID on the same set of requests.
+const reviewKeys = [...PROFILE_REVIEW_FIELDS.map(field => field.key), "image"];
+const reviewSource = `FROM data_change_request dcr
+	JOIN LATERAL (
+		SELECT CASE WHEN bool_or(key = 'image') THEN jsonb_build_object('image', dcr.requested_changes->'image')
+			ELSE jsonb_object_agg(key, value) END AS requested_changes
+		FROM jsonb_each(CASE WHEN jsonb_typeof(dcr.requested_changes) = 'object'
+			THEN dcr.requested_changes ELSE '{}'::jsonb END)
+		WHERE key IN (:reviewKeys) AND jsonb_typeof(value) = 'string'
+			AND (value #>> '{}') ~ '[^[:space:]]'
+	) review ON review.requested_changes IS NOT NULL`;
+const reviewColumns = `dcr.id, dcr.requester_netid, dcr.target_netid, dcr.status, review.requested_changes,
+	dcr.admin_notes, dcr.created_at, dcr.resolved_at, dcr.resolved_by`;
 
 function bucketObjectFromUrl(url: unknown): string | null {
 	if (typeof url !== "string") return null;
@@ -51,8 +69,8 @@ export default class DatabaseRouter {
 	#router: Router;
 	#gcs: Storage;
 
-	constructor() {
-		this.#gcs = new Storage(GCS_KEY_FILENAME ? { keyFilename: GCS_KEY_FILENAME } : {});
+	constructor(storage = new Storage(GCS_KEY_FILENAME ? { keyFilename: GCS_KEY_FILENAME } : {})) {
+		this.#gcs = storage;
 		this.#router = Router();
 		this.#router.get("/overview", this.#overview);
 		this.#router.get("/students", this.#students);
@@ -274,7 +292,7 @@ export default class DatabaseRouter {
 				"netid", "upi", "email", "mailbox", "phone", "fax",
 				"title", "first_name", "preferred_name", "middle_name", "last_name",
 				"suffix", "pronouns", "phonetic_name", "name_recording",
-				"address", "residence", "school", "school_code", "year", "curriculum",
+				"address", "address_state", "address_country", "residence", "school", "school_code", "year", "curriculum",
 				"college", "college_code", "leave", "visitor",
 				"birthday", "birth_month", "birth_day",
 				"major", "access_code", "organization", "organization_code",
@@ -299,10 +317,46 @@ export default class DatabaseRouter {
 			}
 
 			if (sets.length > 0) {
-				await sequelize.query(
-					`UPDATE person SET ${sets.join(", ")} WHERE id = :id`,
-					{ type: QueryTypes.UPDATE, replacements },
-				);
+				for (const key of DIRECTORY_FIELDS) {
+					const value = replacements[key];
+					if (value == null) continue;
+					if (typeof value !== "string" || value.trim().length > PROFILE_TEXT_LIMIT || value.includes("\0")) {
+						res.status(400).send("Invalid directory field"); return;
+					}
+					replacements[key] = value.trim() || null;
+				}
+				if (blankReviewNames(replacements).length) {
+					res.status(400).send("First and last names cannot be blank."); return;
+				}
+				const sql = sequelize;
+				const result = await sql.transaction(async transaction => {
+					const [before] = await sql.query<DirectoryOverrides & { netid: string | null }>(
+						"SELECT netid, first_name, last_name, address, address_state, address_country, major FROM person WHERE id = :id FOR UPDATE",
+						{ type: QueryTypes.SELECT, replacements: { id }, transaction },
+					);
+					if (!before) return 404;
+					// Older clients submit the entire student. Never pin unchanged roster fields.
+					const edits: DirectoryOverrides = {};
+					for (const key of DIRECTORY_FIELDS) {
+						if (key in replacements && replacements[key] !== before[key]) edits[key] = replacements[key] as string | null;
+					}
+					if (edits.major && !ALLOWED_MAJORS.includes(edits.major)) return 400;
+					const netid = "netid" in replacements ? replacements.netid as string | null : before.netid;
+					const fields = await saveDirectoryOverrides(sql, transaction, netid, edits);
+					if ("address" in edits) {
+						const location = directoryLocation(edits.address, fields);
+						for (const key of ["address_state", "address_country"] as const) {
+							if (!(key in replacements)) sets.push(`${key} = :${key}`);
+							replacements[key] = location[key];
+						}
+					}
+					await sql.query(`UPDATE person SET ${sets.join(", ")} WHERE id = :id`,
+						{ type: QueryTypes.UPDATE, replacements, transaction });
+					return 200;
+				});
+				if (result !== 200) {
+					res.status(result).send(result === 404 ? "Student not found" : "Choose an approved major."); return;
+				}
 			}
 
 			const profileFields = ["linkedin_url", "instagram_url", "classes"] as const;
@@ -489,14 +543,15 @@ export default class DatabaseRouter {
 			// Ensure columns exist
 			await sequelize.query(`
 				ALTER TABLE person
-				ADD COLUMN IF NOT EXISTS address_state VARCHAR(10),
+				ADD COLUMN IF NOT EXISTS address_state VARCHAR(255),
 				ADD COLUMN IF NOT EXISTS address_country VARCHAR(255);
 			`);
 
 			send({ type: "progress", message: "Fetching all addresses..." });
 
-			const rows = await sequelize.query<{ id: number; address: string | null }>(
-				"SELECT id, address FROM person",
+			const rows = await sequelize.query<{ id: number; address: string | null; version: string; fields: DirectoryOverrides | null }>(
+				`SELECT p.id, p.address, p.xmin::text AS version, o.fields FROM person p
+				LEFT JOIN directory_override o ON o.netid = LOWER(TRIM(p.netid))`,
 				{ type: QueryTypes.SELECT },
 			);
 
@@ -514,20 +569,21 @@ export default class DatabaseRouter {
 				const batch = rows.slice(i, i + BATCH_SIZE);
 
 				for (const row of batch) {
-					const { address_state, address_country } = parseLocation(row.address);
-
-					await sequelize.query(
-						"UPDATE person SET address_state = :state, address_country = :country WHERE id = :id",
+					const { address_state, address_country } = directoryLocation(row.address, row.fields ?? {});
+					// Skip a stale snapshot if an admin or import updated the person during this batch.
+					const [, affected] = await sequelize.query(
+						"UPDATE person SET address_state = :state, address_country = :country WHERE id = :id AND xmin::text = :version",
 						{
 							type: QueryTypes.UPDATE,
 							replacements: {
 								state: address_state,
 								country: address_country,
-								id: row.id,
+								id: row.id, version: row.version,
 							},
 						},
 					);
 
+					if (!affected) continue;
 					updated++;
 					if (address_country) {
 						withCountry++;
@@ -579,40 +635,26 @@ export default class DatabaseRouter {
 			const pageSize = Math.min(100, Math.max(1, parseInt(req.query.pageSize as string) || 50));
 			const offset = (page - 1) * pageSize;
 
-			const [[countResult]] = await Promise.all([
-				sequelize.query<{ count: string }>(
-					"SELECT COUNT(*) as count FROM data_change_request WHERE status = :status",
-					{ type: QueryTypes.SELECT, replacements: { status } },
-				),
-			]);
-
-			const requests = await sequelize.query<Record<string, unknown>>(
-				`SELECT dcr.*,
-					p.first_name || ' ' || p.last_name as requester_name,
-					p.image as current_image
-				FROM data_change_request dcr
-				LEFT JOIN person p ON dcr.requester_netid = p.netid
-				WHERE dcr.status = :status
-				ORDER BY dcr.created_at DESC
-				LIMIT :limit OFFSET :offset`,
-				{ type: QueryTypes.SELECT, replacements: { status, limit: pageSize, offset } },
+			const [counts] = await sequelize.query<{ total: string; pending: string }>(
+				`SELECT COUNT(*) FILTER (WHERE dcr.status = :status) AS total,
+					COUNT(*) FILTER (WHERE dcr.status = 'pending') AS pending
+				${reviewSource} WHERE dcr.status IN (:status, 'pending')`,
+				{ type: QueryTypes.SELECT, replacements: { status, reviewKeys } },
 			);
 
-			// Also return total pending count for badge display
-			const [[pendingCount]] = await Promise.all([
-				sequelize.query<{ count: string }>(
-					"SELECT COUNT(*) as count FROM data_change_request WHERE status = 'pending'",
-					{ type: QueryTypes.SELECT },
-				),
-			]);
+			const requests = await sequelize.query<DataChangeRequest>(
+				`SELECT ${reviewColumns},
+					p.first_name || ' ' || p.last_name as requester_name,
+					p.image as current_image
+				${reviewSource}
+				LEFT JOIN person p ON dcr.requester_netid = p.netid
+				WHERE dcr.status = :status
+				ORDER BY dcr.created_at DESC, dcr.id DESC
+				LIMIT :limit OFFSET :offset`,
+				{ type: QueryTypes.SELECT, replacements: { status, reviewKeys, limit: pageSize, offset } },
+			);
 
-			res.json({
-				requests,
-				total: parseInt(countResult.count),
-				pendingCount: parseInt(pendingCount.count),
-				page,
-				pageSize,
-			});
+			res.json({ requests, total: Number(counts.total), pendingCount: Number(counts.pending), page, pageSize });
 		} catch (e) {
 			console.error("Change requests error:", e);
 			res.status(500).send(`Failed to load change requests: ${(e as Error).message}`);
@@ -642,17 +684,10 @@ export default class DatabaseRouter {
 
 			transaction = await sequelize.transaction();
 
-			// Lock the request so two admins cannot resolve the same upload at once.
-			const [request] = await sequelize.query<{
-				id: number;
-				target_netid: string;
-				requested_changes: Record<string, string | number | null>;
-				status: string;
-			}>(
-				`SELECT id, target_netid, requested_changes, status
-				FROM data_change_request WHERE id = :id
-				FOR UPDATE`,
-				{ type: QueryTypes.SELECT, replacements: { id }, transaction },
+			// Recheck review eligibility under the lock, even for a direct request by ID.
+			const [request] = await sequelize.query<DataChangeRequest>(
+				`SELECT ${reviewColumns} ${reviewSource} WHERE dcr.id = :id FOR UPDATE OF dcr`,
+				{ type: QueryTypes.SELECT, replacements: { id, reviewKeys }, transaction },
 			);
 
 			if (!request) {
@@ -669,9 +704,36 @@ export default class DatabaseRouter {
 			}
 
 			if (status === "approved") {
-				const changes: Record<string, string | number | null> = (modified_changes && Object.keys(modified_changes).length > 0)
-					? modified_changes
-					: request.requested_changes;
+				// Modified approvals can be partial. Never apply omitted fields or accept
+				// a replacement photo URL from the reviewer.
+				const changes: Record<string, string | null> = {};
+				if (modified_changes !== undefined) {
+					if (!modified_changes || typeof modified_changes !== "object" || Array.isArray(modified_changes)) {
+						await transaction.rollback();
+						transaction = undefined;
+						res.status(400).send("Expected text changes");
+						return;
+					}
+					for (const [key, value] of Object.entries(modified_changes)) {
+						if (!isReviewField(key) || request.requested_changes.image || (value !== null &&
+							(typeof value !== "string" || value.trim().length > PROFILE_TEXT_LIMIT || value.includes("\0")))) {
+							await transaction.rollback();
+							transaction = undefined;
+							res.status(400).send("Invalid review field");
+							return;
+						}
+						changes[key] = value?.trim() || null;
+					}
+				}
+				if (!Object.keys(changes).length) Object.assign(changes, reviewText(request.requested_changes));
+
+				const invalidNames = blankReviewNames(changes);
+				if (invalidNames.length) {
+					await transaction.rollback();
+					transaction = undefined;
+					res.status(400).send(`${invalidNames[0].label} cannot be blank.`);
+					return;
+				}
 
 				const requestedImage = request.requested_changes.image;
 				if (typeof requestedImage === "string") {
@@ -713,39 +775,28 @@ export default class DatabaseRouter {
 					if (currentObject?.startsWith(`${APPROVED_PHOTO_PREFIX}${request.target_netid}/`)) {
 						priorApprovedPhotoObject = currentObject;
 					}
-				}
-
-				const ALLOWED_FIELDS = [
-					"netid", "upi", "email", "mailbox", "phone", "fax",
-					"title", "first_name", "preferred_name", "middle_name", "last_name",
-					"suffix", "pronouns", "phonetic_name", "name_recording",
-					"address", "residence", "school", "school_code", "year", "curriculum",
-					"college", "college_code", "leave", "visitor",
-					"birthday", "birth_month", "birth_day",
-					"major", "access_code", "organization", "organization_code",
-					"unit_class", "unit_code", "unit", "postal_address",
-					"office_building", "office_room", "cv", "profile", "website",
-					"education", "publications", "image",
-				];
-
-				const sets: string[] = [];
-				const replacements: Record<string, string | number | boolean | null> = {
-					target_netid: request.target_netid,
-				};
-
-				for (const [field, value] of Object.entries(changes)) {
-					if (ALLOWED_FIELDS.includes(field)) {
-						sets.push(`${field} = :${field}`);
-						replacements[field] = (value === "" || value === undefined) ? null : value as string | number | boolean;
-					}
-				}
-
-				if (sets.length > 0) {
-					await sequelize.query(
-						`UPDATE person SET ${sets.join(", ")} WHERE netid = :target_netid`,
-						{ type: QueryTypes.UPDATE, replacements, transaction },
+				} else {
+					const people = await sequelize.query<{ netid: string }>(
+						"SELECT netid FROM person WHERE netid = :netid FOR UPDATE",
+						{ type: QueryTypes.SELECT, replacements: { netid: request.target_netid }, transaction },
 					);
+					if (people.length !== 1) {
+						await transaction.rollback();
+						transaction = undefined;
+						res.status(people.length ? 409 : 404).send("Could not identify one target student.");
+						return;
+					}
+					const fields = await saveDirectoryOverrides(sequelize, transaction, request.target_netid, changes);
+					if ("address" in changes) Object.assign(changes, directoryLocation(changes.address, fields));
 				}
+
+				const sets = Object.keys(changes)
+					.filter(field => isReviewField(field) || field === "image")
+					.map(field => `${field} = :${field}`);
+				await sequelize.query(
+					`UPDATE person SET ${sets.join(", ")} WHERE netid = :target_netid`,
+					{ type: QueryTypes.UPDATE, replacements: { ...changes, target_netid: request.target_netid }, transaction },
+				);
 			}
 
 			// Update the request status (atomic with the person update above)
@@ -799,9 +850,9 @@ export default class DatabaseRouter {
 				}
 			}
 
-			const [updated] = await sequelize.query<Record<string, unknown>>(
-				"SELECT * FROM data_change_request WHERE id = :id",
-				{ type: QueryTypes.SELECT, replacements: { id } },
+			const [updated] = await sequelize.query<DataChangeRequest>(
+				`SELECT ${reviewColumns} ${reviewSource} WHERE dcr.id = :id`,
+				{ type: QueryTypes.SELECT, replacements: { id, reviewKeys } },
 			);
 
 			res.json(updated);

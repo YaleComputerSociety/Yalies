@@ -1,4 +1,5 @@
-import { Sequelize, QueryTypes } from "sequelize";
+import { applyDirectoryOverrides, readDirectoryOverrides } from "./helpers/directoryOverrides.js";
+import { Sequelize, QueryTypes, type Transaction } from "sequelize";
 import { createHash } from "crypto";
 import { decode } from "html-entities";
 import { EnrichedStudent, DbRow } from "./types.js";
@@ -120,14 +121,23 @@ export async function loadToDatabase(
 	const sequelize = new Sequelize(databaseUrl, { logging: false });
 	const ycReplacements = { yc: YALE_COLLEGE, ycCode: YALE_COLLEGE_CODE };
 
+	let transaction: Transaction | undefined;
 	try {
 		await sequelize.authenticate();
 		console.log("Connected to database");
 
+		// Serialize the snapshot and replacement with profile writes. A correction
+		// committed after a CLI preview must invalidate that preview before deletion.
+		if (!dryRun) {
+			transaction = await sequelize.transaction();
+			await sequelize.query("LOCK TABLE person IN EXCLUSIVE MODE", { transaction });
+		}
+		const overrides = await readDirectoryOverrides(sequelize, transaction);
+
 		// Pre-check
 		const [existingResult] = await sequelize.query<{ count: string }>(
 			"SELECT COUNT(*) as count FROM person WHERE school = :yc OR school_code = :ycCode",
-			{ type: QueryTypes.SELECT, replacements: ycReplacements },
+			{ type: QueryTypes.SELECT, transaction, replacements: ycReplacements },
 		);
 		const existingCount = parseInt(existingResult.count);
 		console.log(`Existing ${YALE_COLLEGE} rows: ${existingCount}`);
@@ -136,7 +146,7 @@ export async function loadToDatabase(
 			"SELECT netid, image FROM person " +
 			"WHERE netid IS NOT NULL AND image LIKE :profilePhotoPrefix",
 			{
-				type: QueryTypes.SELECT,
+				type: QueryTypes.SELECT, transaction,
 				replacements: {
 					profilePhotoPrefix: "https://storage.googleapis.com/yalies-photos/profile-photos/%",
 				},
@@ -147,6 +157,8 @@ export async function loadToDatabase(
 		);
 		const buildDbRow = (student: EnrichedStudent): DbRow => {
 			const row = toDbRow(student);
+			const fields = row.netid && overrides.get(row.netid);
+			if (fields) applyDirectoryOverrides(row, fields);
 			const approvedProfilePhoto = row.netid ? profilePhotoByNetid.get(row.netid) : undefined;
 			if (approvedProfilePhoto) row.image = approvedProfilePhoto;
 			return row;
@@ -162,23 +174,24 @@ export async function loadToDatabase(
 		}>(
 			"SELECT current_database() AS database_name, current_user AS database_user, " +
 			"COALESCE(inet_server_addr()::text, 'local') AS database_host",
-			{ type: QueryTypes.SELECT },
+			{ type: QueryTypes.SELECT, transaction },
 		);
 		const targetDescription = `${targetResult.database_user}@${targetResult.database_host}/${targetResult.database_name}`;
 		console.log(`Database target: ${targetDescription}`);
 		if (options.targetLabel) console.log(`Operator target label: ${options.targetLabel}`);
 
+		const rows = students.map(buildDbRow);
 		const planToken = `APPLY-${createHash("sha256")
 			.update(JSON.stringify({
 				targetDescription,
 				existingCount,
-				students: students.map(buildDbRow),
+				students: rows,
 			}))
 			.digest("hex")
 			.slice(0, 12)
 			.toUpperCase()}`;
 
-		if (dryRun) {
+		if (!transaction) {
 			console.log(`DRY RUN: Would delete ${existingCount} rows and insert ~${students.length}`);
 			console.log(`Plan token: ${planToken}`);
 			console.log(`To apply this exact plan, re-run with --apply --target <development|production> --confirm ${planToken}`);
@@ -201,101 +214,94 @@ export async function loadToDatabase(
 			);
 		}
 
-		const transaction = await sequelize.transaction();
-		let backupTable: string | undefined;
+		// Step 1: preserve the exact replaced roster in Postgres. The backup is
+		// committed atomically with the replacement and remains available if a
+		// post-load validation reveals a problem.
+		const timestamp = new Date().toISOString().replace(/[-:.TZ]/g, "");
+		const backupTable = `person_backup_yc_${timestamp}_${planToken.slice(-6).toLowerCase()}`;
+		await sequelize.query(
+			`CREATE TABLE "${backupTable}" AS ` +
+			"SELECT * FROM person WHERE school = :yc OR school_code = :ycCode",
+			{ transaction, replacements: ycReplacements },
+		);
+		console.log(`Created database backup table: ${backupTable}`);
 
-		try {
-			// Step 1: preserve the exact replaced roster in Postgres. The backup is
-			// committed atomically with the replacement and remains available if a
-			// post-load validation reveals a problem.
-			const timestamp = new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14);
-			backupTable = `person_backup_yc_${timestamp}_${planToken.slice(-6).toLowerCase()}`;
-			await sequelize.query(
-				`CREATE TABLE "${backupTable}" AS ` +
-				"SELECT * FROM person WHERE school = :yc OR school_code = :ycCode",
-				{ transaction, replacements: ycReplacements },
-			);
-			console.log(`Created database backup table: ${backupTable}`);
+		// Step 2: Delete existing rows
+		await sequelize.query(
+			"DELETE FROM person WHERE school = :yc OR school_code = :ycCode",
+			{ transaction, replacements: ycReplacements },
+		);
+		console.log(`Deleted existing ${YALE_COLLEGE} rows`);
 
-			// Step 2: Delete existing rows
-			await sequelize.query(
-				"DELETE FROM person WHERE school = :yc OR school_code = :ycCode",
-				{ transaction, replacements: ycReplacements },
-			);
-			console.log(`Deleted existing ${YALE_COLLEGE} rows`);
+		// Step 3: Insert new students
+		let inserted = 0;
+		const seenIds = new Set<number>();
+		const idConflicts: string[] = [];
 
-			// Step 3: Insert new students
-			let inserted = 0;
-			const seenIds = new Set<number>();
-			const idConflicts: string[] = [];
+		for (const row of rows) {
 
-			for (const student of students) {
-				const row = buildDbRow(student);
-
-				// Generate stable ID for students without UPI
-				if (!row.id) {
-					const nameKey = `${YALE_COLLEGE_CODE}_${row.first_name}_${row.last_name}_${row.year || ""}_${row.college || ""}`;
-					row.id = Math.abs(hashCode(nameKey)) % (2 ** 31 - 1);
-				}
-
-				// Handle duplicate IDs
-				if (seenIds.has(row.id)) {
-					const baseId = row.id;
-					let counter = 1;
-					while (seenIds.has(row.id)) {
-						row.id = (baseId + counter) % (2 ** 31 - 1);
-						counter++;
-					}
-					idConflicts.push(`${row.first_name} ${row.last_name}`);
-				}
-				seenIds.add(row.id);
-
-				// Build insert query with only non-null values
-				const entries = Object.entries(row).filter(([, v]) => v !== undefined && v !== null);
-				const columns = entries.map(([k]) => k).join(", ");
-				const placeholders = entries.map(([k]) => `:${k}`).join(", ");
-				const replacements = Object.fromEntries(entries);
-
-				await sequelize.query(
-					`INSERT INTO person (${columns}) VALUES (${placeholders})`,
-					{ replacements, transaction },
-				);
-				inserted++;
+			// Generate stable ID for students without UPI
+			if (!row.id) {
+				const nameKey = `${YALE_COLLEGE_CODE}_${row.first_name}_${row.last_name}_${row.year || ""}_${row.college || ""}`;
+				row.id = Math.abs(hashCode(nameKey)) % (2 ** 31 - 1);
 			}
 
-			await transaction.commit();
-
-			console.log(`Inserted ${inserted} students`);
-			if (idConflicts.length > 0) {
-				console.log(`Resolved ${idConflicts.length} ID conflicts: ${idConflicts.slice(0, 5).join(", ")}...`);
+			// Handle duplicate IDs
+			if (seenIds.has(row.id)) {
+				const baseId = row.id;
+				let counter = 1;
+				while (seenIds.has(row.id)) {
+					row.id = (baseId + counter) % (2 ** 31 - 1);
+					counter++;
+				}
+				idConflicts.push(`${row.first_name} ${row.last_name}`);
 			}
+			seenIds.add(row.id);
 
-			// Step 4: Verify
-			const [totalResult] = await sequelize.query<{ count: string }>(
-				"SELECT COUNT(*) as count FROM person",
-				{ type: QueryTypes.SELECT },
-			);
-			const [ycResult] = await sequelize.query<{ count: string }>(
-				"SELECT COUNT(*) as count FROM person WHERE school = :yc",
-				{ type: QueryTypes.SELECT, replacements: ycReplacements },
-			);
-			const [netidResult] = await sequelize.query<{ count: string }>(
-				"SELECT COUNT(*) as count FROM person WHERE school = :yc AND netid IS NOT NULL",
-				{ type: QueryTypes.SELECT, replacements: ycReplacements },
-			);
+			// Build insert query with only non-null values
+			const entries = Object.entries(row).filter(([, v]) => v !== undefined && v !== null);
+			const columns = entries.map(([k]) => k).join(", ");
+			const placeholders = entries.map(([k]) => `:${k}`).join(", ");
+			const replacements = Object.fromEntries(entries);
 
-			console.log("\nDatabase summary:");
-			console.log(`  Total rows: ${totalResult.count}`);
-			console.log(`  ${YALE_COLLEGE} rows: ${ycResult.count}`);
-			console.log(`  ${YALE_COLLEGE} with netid: ${netidResult.count}`);
-			console.log(`  Non-${YALE_COLLEGE} rows: ${parseInt(totalResult.count) - parseInt(ycResult.count)}`);
-			console.log(`  Recovery table: ${backupTable}`);
-			return { planToken, existingCount, backupTable };
-		} catch (e) {
-			await transaction.rollback();
-			throw e;
+			await sequelize.query(
+				`INSERT INTO person (${columns}) VALUES (${placeholders})`,
+				{ replacements, transaction },
+			);
+			inserted++;
 		}
+
+		await transaction.commit();
+		transaction = undefined;
+
+		console.log(`Inserted ${inserted} students`);
+		if (idConflicts.length > 0) {
+			console.log(`Resolved ${idConflicts.length} ID conflicts: ${idConflicts.slice(0, 5).join(", ")}...`);
+		}
+
+		// Step 4: Verify
+		const [totalResult] = await sequelize.query<{ count: string }>(
+			"SELECT COUNT(*) as count FROM person",
+			{ type: QueryTypes.SELECT },
+		);
+		const [ycResult] = await sequelize.query<{ count: string }>(
+			"SELECT COUNT(*) as count FROM person WHERE school = :yc",
+			{ type: QueryTypes.SELECT, replacements: ycReplacements },
+		);
+		const [netidResult] = await sequelize.query<{ count: string }>(
+			"SELECT COUNT(*) as count FROM person WHERE school = :yc AND netid IS NOT NULL",
+			{ type: QueryTypes.SELECT, replacements: ycReplacements },
+		);
+
+		console.log("\nDatabase summary:");
+		console.log(`  Total rows: ${totalResult.count}`);
+		console.log(`  ${YALE_COLLEGE} rows: ${ycResult.count}`);
+		console.log(`  ${YALE_COLLEGE} with netid: ${netidResult.count}`);
+		console.log(`  Non-${YALE_COLLEGE} rows: ${parseInt(totalResult.count) - parseInt(ycResult.count)}`);
+		console.log(`  Recovery table: ${backupTable}`);
+		return { planToken, existingCount, backupTable };
 	} finally {
+		if (transaction) await transaction.rollback();
 		await sequelize.close();
 	}
 }

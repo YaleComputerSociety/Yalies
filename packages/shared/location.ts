@@ -119,7 +119,7 @@ export function parseLocation(address: string | null | undefined): ParsedLocatio
 
 	const lastLine = lines[lines.length - 1];
 
-	const usMatch = lastLine.match(/,\s*([A-Z]{2})\s*(\d{5}(?:-\d{4})?)?$/);
+	const usMatch = lastLine.match(/,\s*([A-Z]{2})\s*(?:\d{5}(?:-\d{4})?)?(?:,\s*(?:United States|USA|US))?$/);
 	if (usMatch) {
 		const stateCode = usMatch[1];
 		if (US_STATES[stateCode]) {
@@ -155,4 +155,21 @@ export function parseLocation(address: string | null | undefined): ParsedLocatio
 	}
 
 	return { address_state: null, address_country: null };
+}
+
+// A roster address may already include the old state and country. Replace
+// recognized suffixes when the separately reviewed fields differ.
+export function formatHometown(person: { address?: string; address_state?: string; address_country?: string }): string {
+	const address = (person.address ?? "").split("\n").at(-1)!.replace(/\s+\d{5}(?:-\d{4})?\b/g, "").replace(/[,\s]+$/, "").trim();
+	const state = person.address_state?.trim() || null;
+	const country = person.address_country?.trim() || null;
+	const parsed = parseLocation(address);
+	if (parsed.address_state === state && parsed.address_country === country) return address;
+	const parts = address.split(/,\s*/).filter(Boolean);
+	if (parts.length && normalizeCountry(parts[parts.length - 1])) parts.pop();
+	if (parsed.address_state && parts.length && (parts.at(-1) === parsed.address_state ||
+		parts.at(-1)?.toLowerCase() === US_STATES[parsed.address_state]?.toLowerCase())) parts.pop();
+	if (state && parts.at(-1) !== state) parts.push(state);
+	if (country && parts.at(-1) !== country) parts.push(country);
+	return parts.join(", ");
 }

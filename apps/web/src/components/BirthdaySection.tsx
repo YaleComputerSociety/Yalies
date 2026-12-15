@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { ResultPerson } from "@/helpers/yalemojiOrdering";
-import { Person } from "yalies-shared";
+import { Person, formatHometown } from "yalies-shared";
 import styles from "./birthdaysection.module.scss";
 import gridStyles from "./peoplegrid.module.scss";
 import PersonModal from "./PersonModal";
@@ -15,20 +15,11 @@ import { COLLEGE_SHIELDS } from "@/consts";
 import { formatCardCollegeYear, formatCardMajor } from "@/helpers/cardLabels";
 import MajorIcon from "./MajorIcon";
 import YaleMojiLink from "./YaleMojiLink";
-import { getMajorIconKind } from "@/helpers/majorIconKind";
 
 function CollegeIcon({ collegeCode }: { collegeCode: string }) {
 	const shield = COLLEGE_SHIELDS[collegeCode];
 	if (!shield) return null;
 	return <img src={shield} alt={collegeCode} className={gridStyles.college_shield} />;
-}
-
-function formatHometown(person: Person) {
-	if (!person.address) return "";
-	return person.address
-		.replace(/\s+\d{5}(?:-\d{4})?\b/g, "")
-		.replace(/[,\s]+$/, "")
-		.trim();
 }
 
 export default function BirthdaySection({ people, hasHiddenPeople }: {
@@ -63,7 +54,7 @@ export default function BirthdaySection({ people, hasHiddenPeople }: {
 							</div>
 						),
 						person.major && person.major.trim().toLowerCase() !== "undeclared" && (
-							<div key="major" className={`${gridStyles.row} ${gridStyles.major_row}`} data-major-icon={getMajorIconKind(person.major)}>
+							<div key="major" className={gridStyles.row}>
 								<MajorIcon major={person.major} />
 								<span title={person.major}>{formatCardMajor(person.major)}</span>
 							</div>
