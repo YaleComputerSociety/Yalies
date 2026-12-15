@@ -3,7 +3,7 @@ import { API_URL } from "@/consts";
 
 import styles from "./filters.module.scss";
 import Dropdown, { DropdownOption, DropdownSubMenu } from "./Dropdown";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { API, YALE_COLLEGE, US_STATES } from "yalies-shared";
 import { filterExclusionUpdate, filterSelectionUpdate, selectedFilterValues } from "@/helpers/filterSelection";
 
@@ -58,27 +58,21 @@ export default function Filters({
 	const [countryOptions, setCountryOptions] = useState<DropdownOption[]>([]);
 	const [stateOptions, setStateOptions] = useState<DropdownOption[]>([]);
 
+	const latestRequest = useRef<AbortController | null>(null);
 	const getFilters = useCallback(async () => {
-		let response;
+		latestRequest.current?.abort();
+		const request = new AbortController();
+		latestRequest.current = request;
+		let filterOptions: Record<string, unknown[]>;
 		try {
-			response = await fetch(`${API_URL}${API.filters}`, {
-				headers: {
-					"Content-Type": "application/json",
-				},
-			});
+			const response = await fetch(`${API_URL}${API.filters}`, { cache: "no-store", signal: request.signal });
+			if(!response.ok) throw new Error(`Error fetching filters (${response.status})`);
+			filterOptions = await response.json();
 		} catch(e) {
-			console.error(e);
+			if(!request.signal.aborted) console.error(e);
 			return;
 		}
-		if(!response) {
-			console.error("No response from server");
-			return;
-		}
-		if(!response.ok) {
-			console.error("Error fetching filters", response.status, response.statusText, await response.text());
-			return;
-		}
-		const filterOptions: Record<string, unknown[]> = await response?.json();
+		if(request.signal.aborted) return;
 
 		const filterToDropdownOption = (options: unknown[], sort?: (a: DropdownOption, b: DropdownOption) => number): DropdownOption[] => {
 			return (options as string[])
@@ -130,6 +124,7 @@ export default function Filters({
 
 	useEffect(() => {
 		if (open) getFilters();
+		return () => latestRequest.current?.abort();
 	}, [getFilters, open]);
 
 	if(!open) return null;
@@ -175,6 +170,7 @@ export default function Filters({
 				<Dropdown
 					label="Major"
 					options={majorOptions}
+					onOpen={getFilters}
 					{...exclusionProps("major")}
 				/>
 				<Dropdown

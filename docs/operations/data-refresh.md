@@ -58,7 +58,7 @@ touches the database.
 
 ### Approved major values
 
-[`src/allowedMajors.ts`](../../apps/pipeline/src/allowedMajors.ts) contains the 86 exact Yale College
+[`packages/shared/majors.ts`](../../packages/shared/majors.ts) contains the 86 exact Yale College
 values reviewed from production on September 23, 2026, including `Undeclared`.
 Both Facebook scrapers retain the existing location checks and field boundaries,
 then accept the selected major only if it matches this list after HTML decoding
@@ -73,9 +73,34 @@ remain allowed. Post-load major validation is scoped to Yale College, leaving
 other schools' values such as `MBA` outside this policy.
 
 This list is intentionally based on observed values, not a complete Yale catalog.
-Review new values before adding them to both `src/allowedMajors.ts` and the inline
+Review new values before adding them to both `packages/shared/majors.ts` and the inline
 copy in `browser/facebook-export.js`; `npm test` checks that the copies match and
 that both parsers retain every allowed value without changing surrounding fields.
+
+### Profile changes during a roster refresh
+
+The API and dashboard initialize `directory_override`. This table stores the latest
+student-selected major and applied name and location corrections by lowercase
+NetID. An absent field follows the roster. A stored null keeps an optional field
+cleared. The table survives a student missing a roster cycle and deletion of the
+optional social profile. Approved photo storage follows its existing workflow.
+
+Only applied fields are recorded. Original requests stay intact, including when
+an admin approves a corrected value or only part of a request. Earlier requests
+do not reliably identify which values were applied, so the importer does not
+replay them. Confirm any needed historical corrections before a refresh.
+
+The load preview includes these edits. A correction that changes the proposed
+rows invalidates the CLI confirmation token. Run a fresh preview in that case.
+While applying a load, PostgreSQL queues concurrent directory writes until the
+roster transaction finishes. Ordinary reads remain available. Compute Locations
+and automatic quality fixes respect explicit location corrections and clears.
+
+API startup installs `directory_revision` and triggers on `person` in PostgreSQL.
+The revision changes in the same transaction as the edit or import. A rollback
+leaves cached results valid. If the importer uses a separate database role, it
+needs SELECT and UPDATE on `directory_revision`. After a load, the next directory
+request sees the new roster without a manual cache flush.
 
 ### Database preview and apply
 

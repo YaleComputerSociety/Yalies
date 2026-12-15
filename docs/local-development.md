@@ -56,6 +56,27 @@ Seeding only runs when `person` is empty. Restarting keeps your test edits. Afte
 restart `dev:local`; Next.js and shared package changes reload/watch automatically. Ports 1337 and 3000
 must be free. When switching Node versions for an existing checkout, run `nvm use` before launching.
 
+## Profile regression tests
+
+After `npm ci`, run the browser suite with Chromium. The first command installs
+the browser once per Playwright version.
+
+```sh
+npx playwright install --only-shell chromium
+npm run test:profile:ui
+```
+
+Playwright starts the web app on port 3000 and the dashboard on port 3021,
+reusing running local servers when available. Fictional API responses cover
+mouse and touch input, major selection, submission errors, admin review,
+photo review and directory filters. No database or login is needed.
+
+With local PostgreSQL running and `.config/local/backend.env` configured, run
+`npm run test:profile` for the backend and pipeline integration tests. They
+create and remove an isolated schema, use fake photo storage and exercise
+concurrent approvals, imports, recomputation and weekly search counts.
+CI uses its local PostgreSQL service through `PROFILE_TEST_DATABASE_URL`.
+
 ## Yalemoji avatars in the local profile menu
 
 The optional integration calls Yalemoji from the API server using `YALEMOJI_API_KEY`.

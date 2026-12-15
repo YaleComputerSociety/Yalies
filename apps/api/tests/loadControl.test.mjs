@@ -92,11 +92,16 @@ test('filter endpoint coalesces bursts and serializes category queries', async (
     return [{ get: () => 'value' }];
   };
   try {
-    const router = new FiltersRouter();
+    let majorRevision = "0";
+    const router = new FiltersRouter(async () => ({ roster: "0", majors: majorRevision }));
     const responses = Array.from({ length: 100 }, response);
     await Promise.all(responses.map(res => router.getFilters({}, res)));
     assert.equal(queries, DEFAULT_FILTER_FIELDS.length);
     assert.equal(peak, 1);
-    assert.ok(responses.every(res => res.code === 200));
+    assert.ok(responses.every(res => res.code === 200 && res.headers["Cache-Control"] === "no-store"));
+    majorRevision = "1";
+    await Promise.all(responses.map(res => router.getFilters({}, res)));
+    assert.equal(queries, DEFAULT_FILTER_FIELDS.length + 1, "only major options are reloaded once");
+    assert.equal(peak, 1);
   } finally { PersonModel.findAll = original; }
 });

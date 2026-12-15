@@ -2,7 +2,7 @@ import { DataTypes, Model, Sequelize } from "sequelize";
 import { DISCOVERY_FIELDS, type DiscoveryProfile } from "yalies-shared";
 import { SEQUELIZE_DEFINITION_OPTIONS } from "../db.js";
 
-// Deliberately separate from public user_profile and its serializers/deletion.
+// Deliberately separate from public user_profile and its serializers.
 export default class DiscoveryProfileModel extends Model {
 	declare netid: string;
 	declare gender: DiscoveryProfile["gender"] | null;

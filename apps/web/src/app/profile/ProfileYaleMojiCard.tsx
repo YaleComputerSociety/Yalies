@@ -35,7 +35,6 @@ export default function ProfileYaleMojiCard({ profile, onSaved }: { profile: Use
 			onSaved(await response.json());
 			invalidateProfileCache();
 			invalidateHomeCache();
-			setMessage("Saved.");
 		} catch(error) { setMessage((error as Error).message); }
 		finally { setSaving(false); }
 	};
@@ -49,10 +48,10 @@ export default function ProfileYaleMojiCard({ profile, onSaved }: { profile: Use
 				<span className={styles.yalemoji_preview_label}>{avatar ? "Edit your Yalemoji ↗" : "Make your Yalemoji ↗"}</span>
 			</YaleMojiLink>
 			<label className={styles.yalemoji_toggle}>
-				<span>Show my Yalemoji on my Yalies card</span>
+				<span>Show my Yalemoji on my profile</span>
 				<input type="checkbox" role="switch" checked={profile?.show_yalemoji !== false} onChange={() => void toggle()} disabled={!profile || saving} />
 			</label>
-			<span role="status" className={styles.discovery_status}>{saving ? "Saving…" : message}</span>
+			<span role="status" className={styles.discovery_status}>{message}</span>
 		</div>
 	</section>;
 }

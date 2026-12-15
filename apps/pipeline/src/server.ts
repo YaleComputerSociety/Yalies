@@ -22,7 +22,7 @@ import AdminRouter from "./routes/AdminRouter.js";
 import { initializeAdminAccess } from "./helpers/adminAccess.js";
 import requireAdmin from "./helpers/requireAdmin.js";
 import devIdentity from "./helpers/devIdentity.js";
-import { PIPELINE_ROUTES, NOTIFICATION_SCHEMA_SQL } from "yalies-shared";
+import { PIPELINE_ROUTES, NOTIFICATION_SCHEMA_SQL, DIRECTORY_OVERRIDE_SCHEMA_SQL } from "yalies-shared";
 
 import SessionModel from "./models/SessionModel.js";
 import AdminModel from "./models/AdminModel.js";
@@ -167,6 +167,7 @@ async function initDb() {
 
 		await initializeAdminAccess(sequelize);
 		await sequelize.query(NOTIFICATION_SCHEMA_SQL);
+		await sequelize.query(DIRECTORY_OVERRIDE_SCHEMA_SQL);
 		await sequelize.query(`
 			CREATE TABLE IF NOT EXISTS session (
 				sid VARCHAR(255) PRIMARY KEY,

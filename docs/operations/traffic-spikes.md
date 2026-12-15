@@ -30,9 +30,19 @@ SELECT count(*) AS waiting_sessions FROM pg_stat_activity WHERE wait_event_type 
 
 ## Code protections
 
-- Concurrent filter cache misses share one refresh. Filter queries run sequentially
-  so a refresh uses at most one pool connection at a time. Failed refreshes can retry;
-  filter error responses use `Cache-Control: no-store`.
+- Directory and filter requests check a shared PostgreSQL revision. Requests that
+  arrive together can share the check until the database read begins. Major-only
+  edits refresh cached card majors and rebuild searches that match or exclude a
+  major. Name and location edits and roster imports invalidate all directory pages.
+- Concurrent filter cache misses share one refresh per revision. The API queries
+  categories sequentially and caches the choices for up to five minutes. A major
+  edit reloads only the major choices. Both filter routes send `Cache-Control: no-store`
+  so reopening the Major menu reaches the API.
+- The API records a search page once per 60-second cache window across workers.
+  `record_directory_search` checks an indexed hash of the viewer-specific request
+  under a transaction lock. Reordering filter fields or selections reuses the same
+  key. A refresh retains the original expiry. Distinct pages, including normal
+  preloads, still count separately.
 - Search and suggestion promise rejections reach the Express error handler, including
   cached-profile refreshes and search enrichment queries.
 - Search pagination requires valid integers before any search work begins.

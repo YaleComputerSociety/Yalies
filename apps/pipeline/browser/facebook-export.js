@@ -20,7 +20,7 @@
     return textarea.value;
   };
 
-  // Exact copy of src/allowedMajors.ts; the parity test prevents drift.
+  // Exact copy of packages/shared/majors.ts; the parity test prevents drift.
   const allowedMajors = new Set([
     "African American Studies",
     "American Studies",

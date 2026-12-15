@@ -43,3 +43,12 @@ jobs:
           npm run typecheck --prefix "$RUNNER_TEMP/firebase-source"
       - run: psql "$SEARCH_TEST_DATABASE_URL" -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm'
       - run: npm run test:integration
+      - name: Check profile submissions, review and roster imports
+        env:
+          PROFILE_TEST_DATABASE_URL: ${{ env.SEARCH_TEST_DATABASE_URL }}
+        run: node --test scripts/dev/test-profile-changes.mjs
+      - name: Check profile and admin screens in Chromium
+        run: |
+          npm run test:cards -w yalies-web
+          npx playwright install --with-deps --only-shell chromium
+          npm run test:profile:ui
