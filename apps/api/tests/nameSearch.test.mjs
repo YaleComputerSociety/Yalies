@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { Sequelize, QueryTypes, Op } from "sequelize";
 import { findNameSearchIds, buildInitialsSearch, normalizeInitials, NAME_SEARCH_SETUP_SQL, scoreName, scoreNameWord, keyboardDistance } from "../build/helpers/nameSearch.js";
-import PeopleRouter from "../build/helpers/routes/peopleRouter.js";
+import FiltersRouter from "../build/helpers/routes/filtersRouter.js";
+import { directoryVisibilitySql } from "../build/helpers/directoryVisibility.js";
+import { DIRECTORY_REVISION_SQL, readDirectoryRevision } from "../build/helpers/directoryRevision.js";
+import PeopleRouter, { invalidateSearchCache } from "../build/helpers/routes/peopleRouter.js";
 import PersonModel from "../build/helpers/models/PersonModel.js";
 import UserProfileModel from "../build/helpers/models/UserProfileModel.js";
 import ProfileLikeModel from "../build/helpers/models/ProfileLikeModel.js";
@@ -78,6 +81,10 @@ before(async () => {
 		Model.initModel(routerSql);
 		await Model.sync();
 	}
+	await routerSql.query(DIRECTORY_REVISION_SQL);
+	await routerSql.query(directoryVisibilitySql());
+	await routerSql.query(directoryVisibilitySql());
+	await routerSql.query(DIRECTORY_REVISION_SQL);
 	await routerSql.query("CREATE FUNCTION first_last_name(text, text) RETURNS text LANGUAGE SQL IMMUTABLE AS $$ SELECT concat_ws(' ', $1, $2) $$");
 	await routerSql.query("CREATE TABLE recents (netid text, name text, query text)");
 	await routerSql.query("INSERT INTO recents VALUES ('historical', 'Historical user', 'HL')");
@@ -704,4 +711,128 @@ test("Yalemoji browse shuffles within visibility groups before paginating", asyn
 	const [regularMatch] = await people({ filters: { netid: ["jl1"] } }, "no-avatar-viewer");
 	assert.equal(regularMatch.birth_month, 1);
 	assert.equal(regularMatch.birth_day, 15);
+});
+
+test("another connection's edits refresh cached cards, major matches, exclusions and filter choices", async () => {
+	const filters = new FiltersRouter();
+	async function options() {
+		let body;
+		await filters.getFilters({}, {
+			set(header, value) { assert.deepEqual([header, value], ["Cache-Control", "no-store"]); },
+			status(code) { assert.equal(code, 200); return this; },
+			json(value) { body = value; },
+		});
+		return body;
+	}
+	const viewer = "edit-viewer";
+	const search = body => people(body, viewer);
+	const recent = () => routerSql.query("SELECT query, results FROM recents WHERE netid = $viewer ORDER BY query",
+		{ bind: { viewer }, type: QueryTypes.SELECT });
+	const includes = { query: "Jennifer", filters: { major: ["Economics"] } };
+	const excludes = { query: "Jennifer", exclude_filters: { major: ["Economics"] } };
+	const old = { filters: { major: "History" } };
+	const freeText = { query: "Economics", searchMode: "default" };
+	const birthdays = { filters: { birthday: ["today"] } };
+	const names = { query: "Jennifer" };
+	const byId = rows => rows.find(person => person.netid === "jl1");
+
+	assert.ok((await options()).major.includes("History"));
+	assert.deepEqual(await search(includes), []);
+	assert.deepEqual(await search(freeText), []);
+	assert.ok(byId(await search(excludes)));
+	assert.ok(byId(await search(old)));
+	assert.equal(byId(await search(names)).major, "History");
+	assert.equal(byId(await people(names, "second-viewer")).major, "History");
+	const before = await recent();
+	const previous = await readDirectoryRevision();
+	// No router callback or local invalidation in the process holding the cache.
+	await sql.query(`UPDATE ${schema}.person SET major = 'Economics' WHERE netid = 'jl1'`);
+	const changed = await readDirectoryRevision();
+	assert.equal(changed.roster, previous.roster);
+	assert.notEqual(changed.majors, previous.majors);
+	assert.equal(byId(await search(names)).major, "Economics");
+	assert.equal(byId(await people(names, "second-viewer")).major, "Economics");
+	assert.equal(byId(await search(includes)).major, "Economics");
+	assert.equal(byId(await search(freeText)).major, "Economics");
+	assert.equal(byId(await search(excludes)), undefined);
+	assert.deepEqual(await search(old), []);
+	const choices = await options();
+	assert.ok(choices.major.includes("Economics"));
+	assert.ok(!choices.major.includes("History"));
+	assert.deepEqual(await recent(), before, "refreshes do not create activity");
+
+	const saved = { query: "Hannah", filters: { is_saved: ["true"] } };
+	const note = (await people(saved))[0].saved_data;
+	assert.equal(note.note, "Private fixture");
+	const birthdayOrder = (await search(birthdays)).map(person => person.netid);
+	assert.ok(birthdayOrder.includes("rank91"));
+	await routerSql.query("UPDATE person SET major = 'Physics' WHERE netid IN ('hl1', 'rank91')");
+	const [card] = await people(saved);
+	assert.deepEqual(card.saved_data, note);
+	assert.equal(card.major, "Physics");
+	assert.deepEqual(await people(saved, "viewer", true), []);
+	const updatedBirthdays = await search(birthdays);
+	assert.deepEqual(updatedBirthdays.map(person => person.netid), birthdayOrder);
+	assert.equal(updatedBirthdays.find(person => person.netid === "rank91").major, "Physics");
+
+	await routerSql.query("UPDATE person SET first_name = 'Nora', address_state = 'CT' WHERE netid = 'jl1'");
+	assert.equal(byId(await search(names)), undefined);
+	assert.equal(byId(await search({ query: "Nora" })).address_state, "CT");
+	assert.ok((await options()).address_state.includes("CT"));
+});
+
+test("concurrent misses and a cold worker count each page once, including normal preloading", async () => {
+	const viewer = "page-count";
+	const first = { query: "Proximity", page_size: 2 };
+	const next = { ...first, page: 1 };
+	const [result] = await Promise.all([people(first, viewer), people(first, viewer)]);
+	const preload = await people(next, viewer);
+	assert.equal(preload.length, 2);
+	await routerSql.query("UPDATE person SET major = 'Biology' WHERE netid = 'ben1'");
+	await people(first, viewer);
+	await people(next, viewer);
+	invalidateSearchCache(viewer);
+	await people(first, viewer);
+	const rows = await routerSql.query("SELECT results FROM recents WHERE netid = $viewer ORDER BY timestamp",
+		{ bind: { viewer }, type: QueryTypes.SELECT });
+	assert.deepEqual(rows.map(row => row.results), [result, preload].map(page => page.map(person => person.netid)));
+});
+
+test("a cold worker inherits the original activity window and later searches still count", async t => {
+	const viewer = "activity-expiry";
+	const body = { query: "Proximity", page_size: 3 };
+	await people(body, viewer);
+	const age = seconds => routerSql.query(
+		"UPDATE recents SET timestamp = NOW() - $seconds * INTERVAL '1 second' WHERE netid = $viewer",
+		{ bind: { viewer, seconds } },
+	);
+	await age(50);
+	invalidateSearchCache(viewer);
+	await people(body, viewer);
+	await age(70);
+	const now = Date.now();
+	t.mock.method(Date, "now", () => now + 20000);
+	await people(body, viewer);
+	const [result] = await routerSql.query("SELECT count(*)::int AS count FROM recents WHERE netid = $viewer",
+		{ bind: { viewer }, type: QueryTypes.SELECT });
+	assert.equal(result.count, 2);
+});
+
+test("equivalent filter sets share activity across workers, distinct selections count separately", async () => {
+	const viewer = "filter-order";
+	const query = "Proximity";
+	const filters = { school: "Yale College", year: [2029, 2028] };
+	const exclude_filters = { major: ["Physics", "History"], address_state: ["MA"] };
+	const original = await people({ query, filters, exclude_filters }, viewer);
+	assert.ok(original.length > 0);
+	invalidateSearchCache(viewer);
+	const reordered = await people({
+		query, filters: { year: [2028, 2029, 2028], school: ["Yale College"] },
+		exclude_filters: { address_state: ["MA"], major: ["History", "Physics"] },
+	}, viewer);
+	assert.deepEqual(reordered.map(row => row.netid), original.map(row => row.netid));
+	await people({ query, filters, exclude_filters: { year: ["2029"] } }, viewer);
+	const [result] = await routerSql.query("SELECT count(*)::int AS count FROM recents WHERE netid = $viewer",
+		{ bind: { viewer }, type: QueryTypes.SELECT });
+	assert.equal(result.count, 2);
 });

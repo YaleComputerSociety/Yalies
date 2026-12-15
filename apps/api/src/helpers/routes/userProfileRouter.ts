@@ -1,4 +1,5 @@
-import { discoveryFieldsCompleted } from "yalies-shared";
+import { discoveryFieldsCompleted, ALLOWED_MAJORS, SAVE_DIRECTORY_OVERRIDES_SQL, PROFILE_TEXT_LIMIT, isReviewField, reviewText, type ProfileChangeResult } from "yalies-shared";
+import { QueryTypes } from "sequelize";
 import { getDiscoveryStats } from "../discoveryStats.js";
 import express, { Request, Response } from "express";
 import multer from "multer";
@@ -13,9 +14,9 @@ import { parseDiscoveryUpdate } from "../discoveryProfile.js";
 import { getAccountSetup } from "../accountSetup.js";
 import UserProfileModel from "../models/UserProfileModel.js";
 import PersonModel from "../models/PersonModel.js";
+import { getVisibility, saveVisibility } from "../directoryVisibility.js";
 import DataChangeRequestModel from "../models/DataChangeRequestModel.js";
 import { detectFace, compareFaces, shouldRunFacecheck } from "../facecheck.js";
-import { CHANGE_REQUEST_ALLOWED_FIELDS } from "yalies-shared";
 import { getYaleMojiAvatar } from "../yalemojiAvatar.js";
 
 const GCS_BUCKET_NAME = "yalies-photos";
@@ -130,6 +131,7 @@ export default class UserProfileRouter {
 		router.get("/me/discovery", CAS.requireAuthenticationSessionOnly, this.getMyDiscoveryProfile);
 		router.put("/me/discovery", CAS.requireAuthenticationSessionOnly, this.updateMyDiscoveryProfile);
 		router.get("/me/discovery/stats", CAS.requireAuthenticationSessionOnly, this.getMyDiscoveryStats);
+		router.put("/me/visibility", CAS.requireAuthenticationSessionOnly, this.updateVisibility);
 		router.get("/me/full", CAS.requireAuthenticationSessionOnly, this.getMyFullProfile);
 		router.get("/me/yalemoji", CAS.requireAuthenticationSessionOnly, this.getMyYaleMoji);
 		router.get("/me", CAS.requireAuthenticationSessionOnly, this.getMyProfile);
@@ -137,7 +139,6 @@ export default class UserProfileRouter {
 		router.post("/me/photo", CAS.requireAuthenticationSessionOnly, uploadPhotoMiddleware, this.uploadPhoto);
 		router.get("/me/photo/download", CAS.requireAuthenticationSessionOnly, this.downloadMyPhoto);
 		router.post("/me/change-request", CAS.requireAuthenticationSessionOnly, this.submitChangeRequest);
-		router.delete("/me", CAS.requireAuthenticationSessionOnly, this.deleteMyProfile);
 		router.get("/:netid", CAS.requireAuthentication, this.getProfile);
 		return router;
 	};
@@ -200,11 +201,27 @@ export default class UserProfileRouter {
 		}
 	};
 
-	getMyFullProfile = async (req: Request, res: Response) => {
+	updateVisibility = async (req: Request, res: Response) => {
+		const { field, visible } = req.body ?? {};
+		if((field !== "school" && field !== "major" && field !== "location") ||
+			typeof visible !== "boolean" || Object.keys(req.body).length !== 2) {
+			return res.status(400).send("Choose a school, major or location visibility setting.");
+		}
 		try {
-			const [profile, person, pendingRequests] = await Promise.all([
+			return res.status(200).json(await saveVisibility(req.netid, field, visible));
+		} catch(error) {
+			console.error("Error saving directory visibility", error);
+			return res.status(500).send("Could not save visibility.");
+		}
+	};
+
+	getMyFullProfile = async (req: Request, res: Response) => {
+		res.set("Cache-Control", "no-store");
+		try {
+			const [profile, person, visibility, pendingRequests] = await Promise.all([
 				UserProfileModel.findByPk(req.netid),
 				PersonModel.findOne({ where: { netid: req.netid } }),
+				getVisibility(req.netid),
 				DataChangeRequestModel.findAll({
 					where: { requester_netid: req.netid, status: "pending" },
 					order: [["created_at", "DESC"]],
@@ -215,7 +232,7 @@ export default class UserProfileRouter {
 				return typeof image === "string" && bucketObjectFromUrl(image)?.startsWith(PENDING_PHOTO_PREFIX);
 			});
 			return res.status(200).json({
-				profile: profile ? profile.toSanitizedObject() : { netid: req.netid },
+				profile: { ...(profile?.toSanitizedObject() ?? { netid: req.netid }), directory_visibility: visibility },
 				person: person ? person.toSanitizedObject() : null,
 				photo_request: pendingPhotoRequest ? {
 					id: pendingPhotoRequest.id,
@@ -280,21 +297,6 @@ export default class UserProfileRouter {
 		} catch(e) {
 			console.error(e);
 			return res.status(500).send("Error updating profile");
-		}
-	};
-
-	deleteMyProfile = async (req: Request, res: Response) => {
-		try {
-			const deleted = await UserProfileModel.destroy({
-				where: { netid: req.netid },
-			});
-			if(deleted === 0) {
-				return res.status(200).send("No profile to delete");
-			}
-			return res.status(200).send("Profile deleted");
-		} catch(e) {
-			console.error(e);
-			return res.status(500).send("Error deleting profile");
 		}
 	};
 
@@ -443,42 +445,51 @@ export default class UserProfileRouter {
 	};
 
 	submitChangeRequest = async (req: Request, res: Response) => {
-		const { requested_changes } = req.body;
-
-		if(!requested_changes || typeof requested_changes !== "object" || Array.isArray(requested_changes)) {
+		const changes = req.body?.requested_changes;
+		if(!changes || typeof changes !== "object" || Array.isArray(changes)) {
 			return res.status(400).send("requested_changes must be an object");
 		}
 
-		const allowedSet = new Set<string>(CHANGE_REQUEST_ALLOWED_FIELDS);
-		const filtered: Record<string, string | number | null> = {};
-
-		for(const [key, value] of Object.entries(requested_changes)) {
-			if(!allowedSet.has(key)) {
+		for(const [key, value] of Object.entries(changes)) {
+			if(key !== "major" && !isReviewField(key)) {
 				return res.status(400).send(`Field "${key}" is not allowed`);
 			}
-			if(value !== null && typeof value !== "string" && typeof value !== "number") {
-				return res.status(400).send(`Field "${key}" must be a string, number, or null`);
-			}
-			if(value !== null && value !== "") {
-				filtered[key] = value as string | number;
+			if(typeof value !== "string" || value.includes("\0") || value.trim().length > PROFILE_TEXT_LIMIT) {
+				return res.status(400).send(`Field "${key}" must be text of up to ${PROFILE_TEXT_LIMIT} characters`);
 			}
 		}
-
-		if(Object.keys(filtered).length === 0) {
-			return res.status(400).send("No fields to change");
+		const major: string | null = changes.major?.trim() || null;
+		if(major && !ALLOWED_MAJORS.includes(major)) {
+			return res.status(400).send("Choose a major from the list.");
 		}
+		const review = reviewText(changes);
+		const needsReview = Object.keys(review).length > 0;
+		if(!major && !needsReview) return res.status(400).send("No fields to change");
 
 		try {
-			const request = await DataChangeRequestModel.create({
-				requester_netid: req.netid,
-				target_netid: req.netid,
-				status: "pending",
-				requested_changes: filtered,
+			// Both writes must succeed before a mixed submission can be confirmed.
+			const result = await PersonModel.sequelize!.transaction(async transaction => {
+				if(major) {
+					const [updated] = await PersonModel.update({ major }, { where: { netid: req.netid }, transaction });
+					if(!updated) return null;
+					if(updated !== 1) throw new Error("Ambiguous directory entry");
+					await PersonModel.sequelize!.query(SAVE_DIRECTORY_OVERRIDES_SQL, {
+						transaction, replacements: { netid: req.netid, fields: JSON.stringify({ major }) },
+					});
+				}
+				const request = needsReview ? await DataChangeRequestModel.create({
+					requester_netid: req.netid,
+					target_netid: req.netid,
+					status: "pending",
+					requested_changes: review,
+				}, { transaction }) : null;
+				return { published_major: major, request_id: request?.id ?? null } satisfies ProfileChangeResult;
 			});
-			return res.status(201).json(request.toJSON());
+			if(!result) return res.status(404).send("Person not found in directory");
+			return res.status(needsReview ? 201 : 200).json(result);
 		} catch(e) {
 			console.error(e);
-			return res.status(500).send("Error submitting change request");
+			return res.status(500).send("Could not save your changes. Please try again.");
 		}
 	};
 

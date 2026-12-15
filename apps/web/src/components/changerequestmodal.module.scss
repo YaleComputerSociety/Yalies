@@ -1,54 +1,38 @@
 @use "../shared.scss";
 
+html.scroll_lock, html.scroll_lock body {
+	overflow: hidden;
+	overscroll-behavior: none;
+}
+
 .backdrop {
 	position: fixed;
-	top: 0;
-	left: 0;
-	width: 100%;
-	height: 100%;
-	background: rgba(0, 0, 0, 0);
-	backdrop-filter: blur(0px);
+	inset: 0;
 	z-index: 2000;
 	display: flex;
-	align-items: center;
-	justify-content: center;
-	transition: background 0.2s ease, backdrop-filter 0.2s ease;
-
-	&.visible {
-		background: rgba(0, 20, 50, 0.4);
-		backdrop-filter: blur(8px);
-	}
+	background: rgba(0, 20, 50, 0.4);
+	backdrop-filter: blur(8px);
 }
 
 .modal {
-	background: shared.$card-background-color;
-	border-radius: 16px;
-	padding: 32px;
-	width: 620px;
-	max-width: 90vw;
-	max-height: 85vh;
-	overflow-y: auto;
-	box-shadow: shared.$shadow-xl;
-	border: 1px solid shared.$border-color;
 	position: relative;
-	transform: scale(0.95);
-	opacity: 0;
-	transition: transform 0.2s ease, opacity 0.2s ease;
+	box-sizing: border-box;
+	width: min(540px, 94vw);
+	max-width: none;
+	max-height: 92dvh;
+	margin: auto;
+	padding: clamp(18px, 4vw, 30px);
+	border: 1px solid shared.$border-color;
+	border-radius: 16px;
+	background: shared.$card-background-color;
+	color: shared.$foreground-color;
+	box-shadow: shared.$shadow-xl;
+	overscroll-behavior: contain;
+	overflow-y: auto;
 
-	&.visible {
-		transform: scale(1);
-		opacity: 1;
-	}
-
-	@include shared.responsive() {
-		width: 95vw;
-		max-height: 90vh;
-		padding: 20px 16px;
-	}
-
-	@include shared.small-mobile() {
-		padding: 16px 12px;
-		border-radius: 12px;
+	button:focus-visible {
+		outline: 2px solid shared.$accent-color;
+		outline-offset: 2px;
 	}
 }
 
@@ -81,7 +65,7 @@
 	font-size: 22px;
 	font-weight: 700;
 	color: shared.$accent-color;
-	margin: 0 0 8px;
+	margin: 0 32px 8px 0;
 
 	@include shared.responsive() {
 		font-size: 19px;
@@ -100,51 +84,135 @@
 	}
 }
 
-.sections {
-	display: flex;
-	flex-direction: column;
-	gap: 20px;
-}
-
-.section {
-	border-top: 1px solid shared.$border-color;
-	padding-top: 16px;
-
-	&:first-child {
-		border-top: none;
-		padding-top: 0;
-	}
-}
-
-.section_label {
-	font-size: 12px;
-	font-weight: 600;
-	color: shared.$accent-color;
-	text-transform: uppercase;
-	letter-spacing: 0.06em;
-	margin: 0 0 10px;
-}
-
 .fields {
 	display: grid;
-	grid-template-columns: 1fr 1fr;
-	gap: 10px;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 16px;
+	min-width: 0;
+	border: none;
+	padding: 0;
+	margin: 0;
+
+	label {
+		display: block;
+		font-size: 13px;
+		font-weight: 500;
+		min-width: 0;
+	}
+
+	input {
+		display: block;
+		margin-top: 6px;
+		height: 42px;
+		padding-inline: 12px;
+	}
 
 	@include shared.responsive() {
-		grid-template-columns: 1fr;
+		gap: 12px;
+		input { font-size: 16px; }
 	}
 }
 
-.field {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
+.full {
+	grid-column: 1 / -1;
+	min-width: 0;
 }
 
-.field_label {
-	font-size: 12px;
-	font-weight: 500;
+.picker {
+	position: relative;
+
+	input {
+		padding-right: 40px;
+		text-align: left;
+		text-overflow: ellipsis;
+	}
+
+	.selection + input {
+		color: transparent;
+		caret-color: transparent;
+
+		&::selection { background: transparent; color: transparent; }
+	}
+}
+
+.selection, .chevron, .clear {
+	position: absolute;
+	top: 0;
+	display: grid;
+	place-items: center;
+	height: 100%;
+	width: 40px;
+	pointer-events: none;
 	color: shared.$secondary-color;
+
+	svg { width: 12px; height: 13px; }
+}
+
+.selection {
+	left: 13px;
+	right: 38px;
+	width: auto;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	font-size: 14px;
+	color: shared.$foreground-color;
+
+	svg { flex-shrink: 0; }
+	span {
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+}
+
+.chevron, .clear { right: 0; }
+.chevron svg { width: 11px; }
+
+.clear {
+	background: none;
+	border: none;
+	border-radius: shared.$border-radius-standard;
+	cursor: pointer;
+	pointer-events: auto;
+
+	&:hover { color: shared.$accent-color; }
+}
+
+.options {
+	position: absolute;
+	top: calc(100% + 4px);
+	z-index: 1;
+	box-sizing: border-box;
+	width: 100%;
+	max-height: min(236px, 35dvh);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	list-style: none;
+	padding: 4px;
+	margin: 0;
+	border-radius: shared.$border-radius-standard;
+	background: shared.$card-background-color;
+	border: 1px solid shared.$border-color;
+	box-shadow: shared.$shadow-lg;
+
+	li {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		padding: 10px 12px;
+		font-size: 14px;
+		border-radius: 5px;
+		overflow-wrap: anywhere;
+	}
+
+	svg { width: 12px; height: 13px; flex-shrink: 0; }
+	[role="option"] { cursor: pointer; }
+	[aria-selected="true"] { font-weight: 600; }
+	[role="option"]:hover {
+		background: shared.$accent-color-soft;
+		color: shared.$accent-color;
+	}
 }
 
 .error {
@@ -165,10 +233,15 @@
 	border-top: 1px solid shared.$border-color;
 
 	@include shared.small-mobile() {
-		flex-direction: column;
+		flex-wrap: wrap;
+		gap: 8px;
+		margin-top: 16px;
+		padding-top: 14px;
 
-		button {
-			width: 100%;
+		button { padding-inline: 12px; }
+
+		@media (max-width: 360px) {
+			button { padding-inline: 9px; font-size: 13px; }
 		}
 	}
 }

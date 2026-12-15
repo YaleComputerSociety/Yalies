@@ -1,24 +1,41 @@
 import express, {Request, Response} from "express";
-import PersonModel from "../models/PersonModel.js";
+import { DirectoryPerson } from "../models/PersonModel.js";
 import { col, fn } from "sequelize";
 import { DEFAULT_FILTER_FIELDS } from "yalies-shared";
-
+import { readDirectoryRevision } from "../directoryRevision.js";
 import { singleFlightCache } from "../loadControl.js";
 
-const loadFilters = singleFlightCache(async () => {
+async function loadFilters(fields: readonly string[]) {
 	const filters: Record<string, unknown[]> = {};
-	// One query at a time leaves pool capacity for authenticated searches.
-	for(const category of DEFAULT_FILTER_FIELDS) {
-		const values = await PersonModel.findAll({
+	for(const category of fields) {
+		const values = await DirectoryPerson.findAll({
 			attributes: [[fn("DISTINCT", col(category)), category]],
 			order: [[category, "ASC"]],
 		});
 		filters[category] = values.map(v => v.get(category)).filter(v => v !== null);
 	}
 	return filters;
-}, 5 * 60 * 1000);
+}
+
+function filterCache(fields: readonly string[]) {
+	let version: string | undefined;
+	let load: () => Promise<Record<string, unknown[]>>;
+	return (revision: string) => {
+		// Separate loaders keep an older in-flight refresh from repopulating the new cache.
+		if(version !== revision) {
+			version = revision;
+			load = singleFlightCache(() => loadFilters(fields), 5 * 60 * 1000);
+		}
+		return load();
+	};
+}
 
 export default class FiltersRouter {
+	private readonly loadBase = filterCache(DEFAULT_FILTER_FIELDS.filter(field => field !== "major"));
+	private readonly loadMajors = filterCache(["major"]);
+
+	constructor(private readonly readRevision = readDirectoryRevision) {}
+
 	getRouter = () => {
 		const router = express.Router();
 		router.get("/", this.getFilters);
@@ -26,12 +43,16 @@ export default class FiltersRouter {
 	};
 
 	getFilters = async (req: Request, res: Response) => {
+		res.set("Cache-Control", "no-store");
 		try {
-			res.status(200).json(await loadFilters());
+			const { roster, majors } = await this.readRevision();
+			// One query at a time leaves pool capacity for authenticated searches.
+			const filters = await this.loadBase(roster);
+			const major = await this.loadMajors(`${roster}:${majors}`);
+			res.status(200).json({ ...filters, ...major });
 		} catch (e) {
 			console.error(e);
-			res.set("Cache-Control", "no-store");
 			res.status(500).send("Error fetching filters");
 		}
 	};
-};
+}

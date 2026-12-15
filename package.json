@@ -24,10 +24,15 @@
     "db:local:setup": "node scripts/dev/local.mjs --setup",
     "db:local:import": "node scripts/dev/import-local.mjs",
     "db:local:stop": "node scripts/dev/local.mjs --stop",
+    "test:profile": "npm run build -w yalies-backend && npm run build -w yalies-data-pipeline && node --test scripts/dev/test-profile-changes.mjs",
+    "test:profile:ui": "playwright test",
     "test:local": "node scripts/dev/test-local.mjs",
     "dev:web": "node scripts/dev/run.mjs web",
     "dev:api": "node scripts/dev/run.mjs api",
     "dev:dashboard": "node scripts/dev/run.mjs dashboard",
     "dev:pipeline": "node scripts/dev/run.mjs pipeline"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1"
   }
 }

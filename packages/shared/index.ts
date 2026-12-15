@@ -5,3 +5,6 @@ export * from "./location.js";
 export * from "./util.js";
 export * from "./notifications.js";
 export * from "./discovery.js";
+export * from "./majors.js";
+export * from "./profileChanges.js";
+export * from "./directoryOverrides.js";
