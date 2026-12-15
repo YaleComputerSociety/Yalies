@@ -10,18 +10,17 @@ import { getExpandedYaleMoji, setExpandedYaleMoji, subscribeExpandedYaleMoji } f
 import styles from "./peoplegrid.module.scss";
 import { useSession } from "./NavigationShell";
 
-export default function PersonCardShell({ person, onOpen, children, notePreview, revealIndex, previewHiddenYaleMoji = false }: {
+export default function PersonCardShell({ person, onOpen, children, notePreview, revealIndex }: {
 	person: Person;
 	onOpen: () => void;
 	children: ReactNode;
 	notePreview?: string | null;
 	revealIndex?: number;
-	previewHiddenYaleMoji?: boolean;
 }) {
 	const { netid, viewerMissingYaleMoji } = useSession();
-	const showYaleMoji = !previewHiddenYaleMoji && !person.yalemoji_background_url && person.user_profile?.show_yalemoji !== false;
+	const showYaleMoji = !person.yalemoji_background_url && person.user_profile?.show_yalemoji !== false;
 	const showDefaultAvatar = showYaleMoji && Boolean(netid && person.netid === netid);
-	const hasYaleMoji = previewHiddenYaleMoji || Boolean(person.yalemoji?.png_url || person.yalemoji_background_url);
+	const hasYaleMoji = Boolean(person.yalemoji?.png_url || person.yalemoji_background_url);
 	const showStatusOnly = !showYaleMoji && hasYaleMoji;
 	const cardId = useId();
 	const activeCard = useSyncExternalStore(subscribeExpandedYaleMoji, getExpandedYaleMoji, () => null);

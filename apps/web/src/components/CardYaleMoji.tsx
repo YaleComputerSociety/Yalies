@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useId, useRef, useState } from "react";
 import { type Person } from "yalies-shared";
 import styles from "./peoplegrid.module.scss";
 import { useYaleMojiImageFit } from "@/hooks/useYaleMojiImageFit";
@@ -17,6 +17,7 @@ export default function CardYaleMoji({ person, expanded, onExpandedChange, showD
 	onExpandedChange: (expanded: boolean) => void;
 }) {
 	const [showDefaultTooltip, setShowDefaultTooltip] = useState(false);
+	const [tooltipDismissed, setTooltipDismissed] = useState(false);
 	const descriptionId = useId();
 	const tooltipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	useEffect(() => () => {
@@ -28,6 +29,7 @@ export default function CardYaleMoji({ person, expanded, onExpandedChange, showD
 	};
 	const [failedSource, setFailedSource] = useState<string | null>(null);
 	const avatarSource = showStatusOnly ? undefined : person.yalemoji?.png_url;
+	const showBadgeTooltip = !expanded && !tooltipDismissed && (showStatusOnly || !!avatarSource);
 	const isDefault = !avatarSource || avatarSource === failedSource;
 	const source = isDefault ? DEFAULT_AVATAR : avatarSource;
 	const backgroundUrl = showStatusOnly ? person.yalemoji_background_url ?? person.yalemoji?.background_url
@@ -98,28 +100,40 @@ export default function CardYaleMoji({ person, expanded, onExpandedChange, showD
 				? `Yalemoji status for ${person.first_name} ${person.last_name}`
 				: `${expanded ? "Collapse" : "Expand"} ${person.first_name} ${person.last_name}'s Yalemoji`}
 			aria-expanded={expanded}
-			aria-describedby={showStatusOnly ? descriptionId : undefined}
+			aria-describedby={showBadgeTooltip || (showStatusOnly && expanded) ? descriptionId : undefined}
+			onMouseEnter={() => setTooltipDismissed(false)}
+			onFocus={() => setTooltipDismissed(false)}
 			onClick={event => {
 				event.stopPropagation();
+				setTooltipDismissed(true);
 				onExpandedChange(!expanded);
 			}}
 			onKeyDown={event => {
-				if(event.key === "Escape" && expanded) {
+				if(event.key === "Escape") {
 					event.stopPropagation();
-					onExpandedChange(false);
+					setTooltipDismissed(true);
+					if(expanded) onExpandedChange(false);
 				}
 			}}
 		>
+			<span className={styles.yalemoji_badge} aria-hidden="true"
+				style={!showStatusOnly && backgroundUrl ? { "--badge-image": `url(${JSON.stringify(backgroundUrl)})` } as CSSProperties : undefined}>
+				<span />
+			</span>
 			{showStatusOnly ? (
 				<svg className={styles.yalemoji_status_icon} viewBox="0 0 413 324" fill="none" aria-hidden="true">
 					<use href="/icons/yalemoji.svg?v=2#mark" />
 					<use href="/icons/yalemoji.svg?v=2#eyes" className={styles.yalemoji_status_eyes} />
 				</svg>
-			) : <span className={styles.yalemoji_viewport}>{image}</span>}
+			) : (
+				<span className={styles.yalemoji_cutout}>
+					<span className={styles.yalemoji_viewport}>{image}</span>
+				</span>
+			)}
 		</button>}
-		{showStatusOnly && !expanded && (
-			<span id={descriptionId} role="tooltip" className={`${styles.yalemoji_tooltip} ${styles.yalemoji_status_tooltip}`}>
-				Has a Yalemoji
+		{showBadgeTooltip && (
+			<span id={descriptionId} role="tooltip" className={`${styles.yalemoji_tooltip} ${styles.yalemoji_badge_tooltip}`}>
+				{showStatusOnly ? "has a Yalemoji" : "view Yalemoji"}
 			</span>
 		)}
 		{showStatusOnly && <span id={expanded ? descriptionId : undefined} className={styles.yalemoji_status_message}

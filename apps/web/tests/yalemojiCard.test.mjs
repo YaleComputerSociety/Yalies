@@ -9,7 +9,7 @@ import ts from "typescript";
 
 const require = createRequire(import.meta.url);
 
-function card(person, netid, { expanded = false, previewHiddenYaleMoji = false, viewerMissingYaleMoji = false } = {}) {
+function card(person, netid, { expanded = false, viewerMissingYaleMoji = false } = {}) {
 	function loadComponent(file) {
 		const exports = {};
 		const source = ts.transpileModule(readFileSync(new URL(`../src/components/${file}.tsx`, import.meta.url), "utf8"), {
@@ -18,7 +18,7 @@ function card(person, netid, { expanded = false, previewHiddenYaleMoji = false, 
 		runInNewContext(source, {
 			exports,
 			require: id => {
-				if(id === "./peoplegrid.module.scss") return { yalemoji_status_icon: "yalemoji_status_icon" };
+				if(id === "./peoplegrid.module.scss") return { yalemoji_badge: "yalemoji_badge", yalemoji_status_icon: "yalemoji_status_icon" };
 				if(id.endsWith(".scss")) return {};
 				if(id === "./NavigationShell") return { useSession: () => ({ netid, viewerMissingYaleMoji }) };
 				if(id === "./CardYaleMoji") return loadComponent("CardYaleMoji");
@@ -38,7 +38,7 @@ function card(person, netid, { expanded = false, previewHiddenYaleMoji = false, 
 		}));
 	}
 	return renderToStaticMarkup(React.createElement(loadComponent("PersonCardShell").default,
-		{ person, previewHiddenYaleMoji, onOpen: () => {} }, "Person details"));
+		{ person, onOpen: () => {} }, "Person details"));
 }
 
 test("only the viewer's own card shows a default avatar", () => {
@@ -61,6 +61,7 @@ test("personal avatars still render for both the viewer and other people", () =>
 		const html = card(person, viewerNetid);
 		assert.match(html, /https:\/\/example\.com\/avatar\.png/);
 		assert.match(html, /background-image:url\(&quot;https:\/\/example\.com\/bg\.svg&quot;\)/);
+		assert.match(html, /role="tooltip"[^>]*>view Yalemoji<\/span>/);
 		assert.doesNotMatch(html, /default-avatar\.png/);
 		assert.match(html, /data-has-yalemoji="true"/);
 	}
@@ -75,9 +76,11 @@ test("private Yalemojis show their status icon and background", () => {
 			assert.doesNotMatch(html, /avatar\.png|Expand .*Yalemoji/);
 			if(backgroundUrl) {
 				assert.match(html, /background-image:url\(&quot;https:\/\/example\.com\/bg\.svg&quot;\)/);
+				assert.match(html, /class="yalemoji_badge"/);
+				assert.doesNotMatch(html, /--badge-image/);
 				assert.match(html, /class="yalemoji_status_icon"/);
 				assert.match(html, /aria-expanded="false"/);
-				assert.match(html, /role="tooltip"[^>]*>Has a Yalemoji<\/span>/);
+				assert.match(html, /role="tooltip"[^>]*>has a Yalemoji<\/span>/);
 				assert.match(html, /aria-hidden="true">Hidden has a Yalemoji/);
 				assert.match(html, /data-has-yalemoji="true"/);
 			} else {
@@ -92,7 +95,7 @@ test("private Yalemojis show their status icon and background", () => {
 test("expanded status describes the Yalemoji and keeps the background visible", () => {
 	const html = card({ first_name: "Alex", last_name: "Morgan",
 		yalemoji: { png_url: "https://example.com/avatar.png", background_url: "https://example.com/bg.svg" } },
-		undefined, { expanded: true });
+	undefined, { expanded: true });
 	assert.match(html, /aria-expanded="true"/);
 	assert.match(html, /<use href="\/icons\/yalemoji\.svg\?v=2#mark"/);
 	assert.match(html, /<use href="\/icons\/yalemoji\.svg\?v=2#eyes"/);
@@ -109,11 +112,4 @@ test("the status invites viewers with a confirmed missing Yalemoji", () => {
 		yalemoji: { png_url: "https://example.com/avatar.png" }, user_profile: { show_yalemoji: false } };
 	assert.match(card(person, "me1", { viewerMissingYaleMoji: true }), /Alex has a Yalemoji\. You should too!/);
 	assert.doesNotMatch(card(person, "other1", { viewerMissingYaleMoji: true }), /You should too!/);
-});
-
-test("local preview can simulate the status on a card with no avatar data", () => {
-	const html = card({ netid: "demo1", first_name: "Alex", last_name: "Morgan" }, undefined, { previewHiddenYaleMoji: true });
-	assert.match(html, /class="yalemoji_status_icon"/);
-	assert.match(html, /Alex has a Yalemoji/);
-	assert.doesNotMatch(html, /default-avatar\.png/);
 });

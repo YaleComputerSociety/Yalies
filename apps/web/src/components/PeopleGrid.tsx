@@ -47,7 +47,6 @@ export default function PeopleGrid({
 	showSavedNotes = false,
 	currentListId,
 	paginationLength,
-	previewHiddenYaleMoji = false,
 	emptyMessage = "No results found. Try a different search or adjust your filters.",
 }: {
 	people: ResultPerson[];
@@ -58,7 +57,6 @@ export default function PeopleGrid({
 	showSavedNotes?: boolean;
 	currentListId?: number;
 	paginationLength?: number;
-	previewHiddenYaleMoji?: boolean;
 	emptyMessage?: string;
 }) {
 	const [selectedPerson, setSelectedPerson] = useState<Person | null>(null);
@@ -73,7 +71,7 @@ export default function PeopleGrid({
 		return () => observer.disconnect();
 	}, [hasReachedEnd, isSearching, loadMoreFunction, paginationLength]);
 
-	const peopleElems = people.map((person, index) => {
+	const peopleElems = people.map(person => {
 		const hasCollegeShield = person.college_code && person.college_code in COLLEGE_SHIELDS;
 
 		const collegeYearText = formatCardCollegeYear(person);
@@ -139,7 +137,6 @@ export default function PeopleGrid({
 		return (
 			<PersonCardShell key={person.netid} person={person} onOpen={() => setSelectedPerson(person)}
 				revealIndex={person.revealIndex}
-				previewHiddenYaleMoji={previewHiddenYaleMoji && index === 0}
 				notePreview={showSavedNotes ? getSavedEntry(savedLists, person)?.note : undefined}>
 				{cardContent}
 			</PersonCardShell>

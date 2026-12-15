@@ -80,7 +80,6 @@ export default function HomePage() {
 	const [resultsLabel, setResultsLabel] = useState(getResultsLabel(homeCache?.people.length ?? 0));
 	const [isCompact, setIsCompact] = useState<boolean | null>(null);
 	const [compactFiltersOpen, setCompactFiltersOpen] = useState(false);
-	const [previewHiddenYaleMoji, setPreviewHiddenYaleMoji] = useState(false);
 	const [listMatches, setListMatches] = useState<{ request: string; count: number; netids: string[] } | null>(null);
 	const filterDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const restoredFromCache = useRef(!!homeCache);
@@ -89,15 +88,6 @@ export default function HomePage() {
 	const birthdayRequestVersion = useRef(0);
 	const previousViewerMissingYaleMoji = useRef(viewerMissingYaleMoji);
 
-	useEffect(() => {
-		if(process.env.NODE_ENV !== "development" || !["localhost", "127.0.0.1"].includes(window.location.hostname)) return;
-		const mode = new URLSearchParams(window.location.search).get("previewYalemoji");
-		const storageKey = "yalies-preview-hidden-yalemoji";
-		// Keep the fixture active through the local login redirect.
-		if(mode === "hidden") sessionStorage.setItem(storageKey, "true");
-		if(mode === "off") sessionStorage.removeItem(storageKey);
-		setPreviewHiddenYaleMoji(sessionStorage.getItem(storageKey) === "true");
-	}, []);
 	const listMatchRequest = useMemo(() => {
 		const hasSelectedFilter = Object.entries(filters ?? {}).some(([field, values]) =>
 			values.some(value => field !== "school" || value !== YALE_COLLEGE));
@@ -557,7 +547,6 @@ export default function HomePage() {
 			/>}
 			<PeopleGrid
 				people={people}
-				previewHiddenYaleMoji={previewHiddenYaleMoji}
 				loadMoreFunction={getPeople}
 				hasReachedEnd={hasReachedEnd}
 				isSearching={isSearching}

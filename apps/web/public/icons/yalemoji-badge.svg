@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <defs>
+    <filter id="remove-white" color-interpolation-filters="sRGB">
+      <!-- Only pure white reaches an alpha of 1. Even one channel at 254 gives 0. -->
+      <feColorMatrix in="SourceGraphic" type="matrix" values="
+        0 0 0 0 0
+        0 0 0 0 0
+        0 0 0 0 0
+        255 255 255 0 -764" result="white"/>
+      <feComposite in="SourceGraphic" in2="white" operator="out"/>
+    </filter>
+    <filter id="soft-edge">
+      <feGaussianBlur stdDeviation="0.5"/>
+    </filter>
+  </defs>
+  <path filter="url(#soft-edge)" d="M24.00 4.40 L30.21 0.82 L33.80 7.03 L40.97 7.03 L40.97 14.20 L47.18 17.79 L43.60 24.00 L47.18 30.21 L40.97 33.80 L40.97 40.97 L33.80 40.97 L30.21 47.18 L24.00 43.60 L17.79 47.18 L14.20 40.97 L7.03 40.97 L7.03 33.80 L0.82 30.21 L4.40 24.00 L0.82 17.79 L7.03 14.20 L7.03 7.03 L14.20 7.03 L17.79 0.82 Z"/>
+</svg>
