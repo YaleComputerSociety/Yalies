@@ -15,7 +15,6 @@ import BirthdaySection from "@/components/BirthdaySection";
 import PersonModal from "@/components/PersonModal";
 import MobileLoadingOverlay from "@/components/MobileLoadingOverlay";
 import styles from "./home.module.scss";
-import { sendGAEvent } from "@next/third-parties/google";
 import { getHomeCache, setHomeCache, invalidateHomeCache } from "@/hooks/useHomeCache";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCaretUp } from "@fortawesome/free-solid-svg-icons";
@@ -366,7 +365,6 @@ export default function HomePage() {
 		setCurrentPage(0);
 		setBrowseSeed(getRandomBrowseSeed());
 		setQuery(searchboxText);
-		sendGAEvent("event", "search", { query: searchboxText });
 	}
 
 	const onSearchModeChange = (mode: SearchMode) => {

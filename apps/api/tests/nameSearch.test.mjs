@@ -283,8 +283,8 @@ test("recents stores the returned NetIDs in each viewer's personalized order", a
 		const results = await people(body, netid);
 		assert.deepEqual(results.map(person => person.netid), expected);
 		await people(body, netid); // Cache hits must not append another entry.
-		const rows = await routerSql.query("SELECT results FROM recents WHERE netid = $netid AND query = 'proximity'", {
-			bind: { netid }, type: QueryTypes.SELECT,
+		const rows = await routerSql.query("SELECT results FROM recents WHERE netid = $netid AND query LIKE 'v1:%' AND results = $expected::text[]", {
+			bind: { netid, expected }, type: QueryTypes.SELECT,
 		});
 		assert.deepEqual(rows, [{ results: expected }]);
 	}
@@ -295,7 +295,7 @@ test("recents stores the returned NetIDs in each viewer's personalized order", a
 	});
 	assert.deepEqual(pageLog.results, page.map(person => person.netid));
 	assert.deepEqual(await people({ query: "qzxwvp" }, "rank-viewer"), []);
-	const [empty] = await routerSql.query("SELECT results FROM recents WHERE netid = 'rank-viewer' AND query = 'qzxwvp'", { type: QueryTypes.SELECT });
+	const [empty] = await routerSql.query("SELECT results FROM recents WHERE netid = 'rank-viewer' AND query LIKE 'v1:%' AND cardinality(results) = 0", { type: QueryTypes.SELECT });
 	assert.deepEqual(empty.results, []);
 });
 

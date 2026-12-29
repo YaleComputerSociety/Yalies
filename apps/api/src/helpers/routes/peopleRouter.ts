@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { searchKeys } from "../searchPrivacy.js";
 import { readDirectoryRevision, type DirectoryRevision } from "../directoryRevision.js";
 import { asyncRoute } from "../loadControl.js";
 import express, {Request, Response} from "express";
@@ -284,8 +284,8 @@ export default class PeopleRouter {
 				year: p.year,
 				school: p.school,
 			}));
-		} catch (e) {
-			console.error("Error fetching suggestions from database:", e);
+		} catch {
+			console.error("Error fetching suggestions from database");
 			return [];
 		}
 	};
@@ -312,8 +312,8 @@ export default class PeopleRouter {
 					year: p.year,
 					school: p.school,
 				})));
-			} catch (e) {
-				console.error("Error fetching suggestion for netid:", e);
+			} catch {
+				console.error("Error fetching suggestion for netid");
 				res.status(200).json([]);
 			}
 			return;
@@ -545,8 +545,8 @@ export default class PeopleRouter {
 				limit: pageSize,
 				offset,
 			});
-		} catch(e) {
-			console.error(e);
+		} catch {
+			console.error("Error fetching people");
 			res.status(500).send("Error fetching people");
 			return;
 		}
@@ -619,11 +619,12 @@ export default class PeopleRouter {
 			// Legacy two-letter queries use initials even without an explicit mode.
 			const recordedSearchMode = searchMode === "default" && /^[a-z]{2}$/i.test(query) ? "initials" : searchMode;
 			try {
+				const keys = searchKeys();
 				const [logged] = await DirectoryPerson.sequelize!.query<{ age: number }>(
 					"SELECT record_directory_search($netid, $query, $searchMode, $results, $requestHash, $ttl) AS age",
 					{ type: QueryTypes.SELECT, bind: {
-						netid: req.netid, query, searchMode: recordedSearchMode, results: netids,
-						requestHash: createHash("sha256").update(cacheKey).digest("hex"), ttl: SEARCH_CACHE_TTL_MS,
+						netid: req.netid, query: keys.seal(query), searchMode: recordedSearchMode, results: netids,
+						requestHash: keys.requestHash(cacheKey), ttl: SEARCH_CACHE_TTL_MS,
 					} },
 				);
 				// A cold worker inherits the original page's remaining cache lifetime.

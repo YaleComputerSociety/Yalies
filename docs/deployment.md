@@ -139,3 +139,16 @@ Preserved refs for this handoff:
 The original local `main` and refactor have unrelated histories. Do not assume
 a fast-forward push is possible. Inspect the current remote state and preserve
 any remote work before deciding how to replace its branch.
+
+## Search privacy rollout
+
+Generate a dedicated 32-byte random SEARCH_LOG_KEY (64 hex characters) in Secret Manager
+and mount the same pinned version on every API instance. Without it, workers encrypt with
+temporary keys, so recovery and cross-worker deduplication are unavailable. The API sees
+plaintext to perform the search. Only stored query text is encrypted. Discovery counts
+still use viewer and result NetIDs, timestamps and search modes. No query text is sent to GA.
+
+After all old writers have stopped, back up the database, test on a copy, build the backend
+and run `node apps/api/scripts/encrypt-recents.mjs` with DATABASE_URL and the same key.
+The script encrypts older terms and retires old unkeyed request hashes. Rerun after any
+rollback to old writers. Old analytics records and database backups require separate retention review.
