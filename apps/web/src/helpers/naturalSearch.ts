@@ -129,6 +129,11 @@ export function naturalSearch(input: string, now = new Date()) {
 		if(correction && (i === 0 || filler.test(tokens[i - 1].lower))) token.lower = correction;
 	}
 	const at = (index: number) => tokens[index]?.lower ?? "";
+	const postfix = new Set<number>();
+	for(let i = 1; i < tokens.length; i++) {
+		if(at(i) === "exclude" && /^(?:name|initials?|intials?|init|majors?|college|hometown|country|state|year|birthdays?|bdays?)$/.test(at(i - 1))
+			&& (!at(i + 1) || /^(?:in|from|with|at|or|and|but)$/.test(at(i + 1)))) postfix.add(i);
+	}
 	const tags: SearchTag[] = [];
 	const marks: Annotation[] = [];
 	const names: number[] = [];
@@ -199,6 +204,7 @@ export function naturalSearch(input: string, now = new Date()) {
 			i += length;
 			continue;
 		}
+		if(postfix.has(i)) { i++; continue; }
 		if(negative.test(word)) { negate = true; explicitName = false; i++; continue; }
 		if(word === "or" || word === "nor") { negate ||= lastExcluded; i++; continue; }
 		if(word === "but") { negate = false; i++; continue; }
@@ -317,6 +323,17 @@ export function naturalSearch(input: string, now = new Date()) {
 		} else marks.push({ start, end, field, value: raw });
 	}
 	marks.sort((a, b) => a.start - b.start);
+	if(postfix.size) {
+		for(const phrase of phrases(input, marks)) {
+			if(!tokens.some((t, i) => postfix.has(i) && input.slice(phrase.to, t.start).trim() === "" && phrase.to < t.start)) continue;
+			const mark = marks.find(m => m.start === phrase.start)!;
+			mark.excluded = true;
+		}
+		tags.length = 0;
+		for(const {field, value, excluded} of marks) {
+			if(excluded || (field !== "initials" && field !== "name")) tags.push({field, value, excluded});
+		}
+	}
 	const hasInitials = marks.some(m => m.field === "initials");
 	const mixed = hasInitials && marks.some(m => m.field === "name");
 	if(hasInitials) mode = "initials";
@@ -404,25 +421,87 @@ export function acceptPrediction(input: string) {
 		? accepted.replace(/\binit\b/i, "initials") : accepted;
 }
 
-// Edit just the selected phrase and its qualifier. For shared negations such
-// as "not in BK or JE", re-express the remaining filters independently.
+// A filter can have a type before or after its value. Preserve the user's
+// spelling and keep all offsets in the original, editable prompt.
+const qualifiers: Partial<Record<SearchField, string>> = {
+	college: "(?:residential )?college", major: "majors?|majoring in|studying",
+	name: "(?:(?:first|last) )?name|named|called", initials: "init|initials?|intials?",
+	address_country: "(?:home )?country", address_state: "(?:home )?state", city_state: "hometown",
+	year: "class of|class|year", birth_date: "birthdays?|bdays?|born(?: on| in)?",
+};
+const negationPrefix = new RegExp("\\b(" + negative.source.slice(1, -1) + ")\\s+$", "i");
+
+export type Phrase = Annotation & {
+	from: number;
+	to: number;
+	valueStart: number;
+	valueEnd: number;
+	negation?: string;
+	postfix: boolean;
+};
+
+export function phrases(input: string, marks: Annotation[]) {
+	let boundary = 0;
+	return marks.map((mark, index): Phrase => {
+		const { field, start, end } = mark;
+		const cue = qualifiers[field];
+		const left = input.slice(boundary, start);
+		const right = input.slice(end, marks[index + 1]?.start);
+		const prefix = cue && left.match(new RegExp("\\b(?:" + cue + ")\\s+$", "i"))?.[0];
+		const suffix = cue && right.match(new RegExp("^\\s+(?:" + cue + ")\\b", "i"))?.[0];
+		let from = start - (prefix?.length ?? 0);
+		let to = end + (suffix?.length ?? 0);
+		const college = field === "college" && input.slice(start, end).match(/\s+college$/i)?.[0];
+		const valueEnd = college ? end - college.length : end;
+		const attribute = ["has_yalemoji", "is_saved", "suggested"].includes(field);
+		const prep = input.slice(boundary, from).match(/\b(?:in|at|from|with|of|on|a|the)(?:\s+(?:a|the))?\s+$/i)?.[0];
+		from -= prep?.length ?? 0;
+		const negation = mark.excluded ? input.slice(boundary, from).replace(/’/g, "'").match(negationPrefix)?.[0] : undefined;
+		from -= negation?.length ?? 0;
+		const postfix = !!(suffix || college) && !prefix && !prep;
+		const tail = mark.excluded && !negation && input.slice(to).match(/^\s+exclude\b/i)?.[0];
+		if(tail) to += tail.length;
+		boundary = to;
+		return { ...mark, from, to, valueStart: start, valueEnd: attribute ? start : valueEnd,
+			negation: negation || tail || undefined, postfix };
+	});
+}
+
+// Predictions can use the live word. Only completed words get interactive UI.
+export function committedPhrases(input: string, submitted: boolean) {
+	const complete = submitted ? input : input.replace(/\S+$/, "");
+	return phrases(complete, naturalSearch(complete).marks);
+}
+
+export function replacePhrase(input: string, phrase: Phrase, replacement: string) {
+	return input.slice(0, phrase.from) + replacement.trim() + input.slice(phrase.to);
+}
+
 export function editAnnotation(input: string, mark: Annotation, action: "remove" | "invert") {
 	const parsed = naturalSearch(input);
-	const before = input.slice(0, mark.start);
-	const after = input.slice(mark.end).replace(/^\./, "");
-	const cue = {
-		college: "college", major: "majors?", city_state: "hometown", address_country: "(?:home )?country",
-		address_state: "(?:home )?state", name: "(?:(?:first|last) )?name", initials: "init|initials?|intials?",
-		birth_date: "birthdays?|bdays?",
-	} as Partial<Record<SearchField, string>>;
-	const tail = cue[mark.field] ? after.replace(new RegExp("^\\s+(?:" + cue[mark.field] + ")\\b", "i"), "") : after;
-	const head = before.replace(/(?:^|\s+)(?:(?:not|no|without|except|excluding|exclude|neither|isn't|aren't|don't|doesn't|outside|minus|in|at|from|with|a|the|named|called|first|last|name|init|initials?|intials?|class|of|born|studying|majoring|on)\s+)+$/i, "");
-	const replacement = action === "remove" ? "" : filterPhrase(mark.field, mark.value, !mark.excluded);
-	const candidate = [head.trim(), replacement, tail.trim()].filter(Boolean).join(" ")
-		.replace(/^(?:or|and|but)\s+|\s+(?:and|or|but)$/gi, "");
+	const phrase = phrases(input, parsed.marks).find(m => m.start === mark.start);
+	if(!phrase) return input;
+	const original = input.slice(phrase.from, phrase.to);
+	let replacement = "";
+	if(action === "invert") {
+		if(phrase.excluded) {
+			replacement = phrase.negation ? original.replace(phrase.negation, "") : original;
+		} else if(phrase.postfix) {
+			replacement = original + " exclude";
+		} else if(/^in\s/i.test(original)) {
+			replacement = "not " + original;
+		} else if(phrase.field === "name" && phrase.from === phrase.start) {
+			replacement = original + " name exclude";
+		} else {
+			replacement = "exclude " + original;
+		}
+	}
+	const candidate = [input.slice(0, phrase.from).trimEnd(), replacement, input.slice(phrase.to).trimStart()]
+		.filter(Boolean).join(" ").replace(/^(?:or|and|but)\s+|\s+(?:and|or|but)$/gi, "");
 	const expected = parsed.marks.flatMap(m => m.start !== mark.start ? [m] :
 		action === "remove" ? [] : [{ ...m, excluded: !m.excluded }]);
 	const signature = (m: Annotation) => [m.field, m.value, !!m.excluded].join(":");
 	if(naturalSearch(candidate).marks.map(signature).join("|") === expected.map(signature).join("|")) return candidate;
+	// Shared cues such as "not in BK or JE" need independent clauses.
 	return expected.map(m => filterPhrase(m.field, m.value, m.excluded)).join(" ");
 }

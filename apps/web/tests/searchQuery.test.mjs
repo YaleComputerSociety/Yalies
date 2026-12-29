@@ -36,7 +36,7 @@ test("only exact uppercase college codes after the first word act as filters", (
 	assert.equal(result.filterObject.college[0], "Berkeley College");
 });
 
-const { naturalSearch, promptForCard, addTags, acceptPrediction, prediction, editAnnotation } = loadHelper("naturalSearch", {
+const { naturalSearch, promptForCard, addTags, acceptPrediction, prediction, editAnnotation, committedPhrases, replacePhrase } = loadHelper("naturalSearch", {
 	"./cardLabels": loadHelper("cardLabels"),
 	"yalies-shared": loadHelper("../../../../packages/shared/location"),
 });
@@ -221,5 +221,56 @@ test("near misses on people don't turn into a name filter", () => {
 		assert.equal(result.marks[0].value, "Berkeley College");
 		assert.equal(naturalSearch("named " + word).text, word);
 		assert.equal(naturalSearch(word + " name").text, word);
+	}
+});
+
+test("feedback waits for a boundary, but guesses stay live", () => {
+	assert.equal(prediction("yavin"), "name");
+	for(const word of ["p", "peo", "people", "td", "berkeley", "yavin", "cs"]) {
+		assert.equal(committedPhrases(word, false).length, 0);
+	}
+	assert.equal(committedPhrases("td ", false)[0].field, "college");
+	assert.equal(committedPhrases("td i", false)[0].field, "college");
+	assert.equal(committedPhrases("td initials ", false)[0].field, "initials");
+	assert.equal(committedPhrases("td initials", true)[0].field, "initials");
+});
+
+test("type and negation stay within a single decoration around the original value", () => {
+	for(const [input, whole, core] of [
+		["people without cs major", "without cs major", "cs"],
+		["people with a yalemoji", "with a yalemoji", ""],
+		["berkeley college", "berkeley college", "berkeley"],
+		["people not in Berkeley", "not in Berkeley", "Berkeley"],
+		["grand rapids mi hometown", "grand rapids mi hometown", "grand rapids mi"],
+		["yavin name exclude", "yavin name exclude", "yavin"],
+		["exclude name Yavin", "exclude name Yavin", "Yavin"],
+		["no march birthdays", "no march birthdays", "march"],
+	]) {
+		const [mark] = committedPhrases(input, true);
+		assert.equal(input.slice(mark.from, mark.to), whole, input);
+		assert.equal(input.slice(mark.valueStart, mark.valueEnd), core, input);
+	}
+	const prompt = "people without cs major in BK";
+	assert.equal(replacePhrase(prompt, committedPhrases(prompt, true)[0], "econ major"), "people econ major in BK");
+});
+
+test("inversion retains cue order, wording, case and other filters", () => {
+	for(const [positive, negative] of [
+		["name Yavin", "exclude name Yavin"],
+		["yavin name", "yavin name exclude"],
+		["people in Berkeley", "people not in Berkeley"],
+		["cs major in BK", "cs major exclude in BK"],
+		["td initials", "td initials exclude"],
+		["berkeley college", "berkeley college exclude"],
+		["holland mi hometown", "holland mi hometown exclude"],
+	]) {
+		const flip = input => editAnnotation(input, naturalSearch(input).marks[0], "invert");
+		assert.equal(flip(positive), negative, positive);
+		assert.equal(naturalSearch(negative).marks[0].excluded, true, negative);
+		assert.equal(flip(negative), positive, negative);
+	}
+	for(const word of ["without", "no", "not", "except", "excluding", "minus"]) {
+		const input = "people " + word + " cs major";
+		assert.equal(editAnnotation(input, naturalSearch(input).marks[0], "invert"), "people cs major");
 	}
 });
