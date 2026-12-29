@@ -73,9 +73,9 @@ export function invalidateSearchCache(netid: string) {
 }
 
 type SearchMode = "default" | "full_name" | "first_name" | "last_name" | "initials";
-type SyntheticFilterField = "city_state" | "is_saved" | "saved_list" | "birthday" | "birth_date" | "has_yalemoji" | "suggested";
+type SyntheticFilterField = "name" | "initials" | "city_state" | "is_saved" | "saved_list" | "birthday" | "birth_date" | "has_yalemoji" | "suggested";
 
-const SYNTHETIC_FILTER_FIELDS = new Set<SyntheticFilterField>(["city_state", "is_saved", "saved_list", "birthday", "birth_date", "has_yalemoji", "suggested"]);
+const SYNTHETIC_FILTER_FIELDS = new Set<SyntheticFilterField>(["name", "initials", "city_state", "is_saved", "saved_list", "birthday", "birth_date", "has_yalemoji", "suggested"]);
 const BIRTHDAY_FILTER_DAYS: Record<string, number> = {
 	today: 0,
 	next_3_days: 3,
@@ -359,6 +359,18 @@ export default class PeopleRouter {
 		try {
 			validateCities(filtersRaw.city_state);
 			excludedFilters = parseExcludedFilters(req.body.exclude_filters);
+			const names = filtersRaw.name;
+			const initials = filtersRaw.initials;
+			for(const values of [names, initials]) {
+				if(values !== undefined && (!Array.isArray(values) || !values.length || values.length > 10
+					|| values.some(v => typeof v !== "string" || !v.trim() || v.length > 200))) {
+					throw new Error("Expected up to ten search terms");
+				}
+			}
+			if(initials?.some((v: string) => !normalizeInitials(v))) throw new Error("Invalid initials");
+			const useNames = names || excludedFilters.name || (query && searchMode !== "initials");
+			const useInitials = initials || excludedFilters.initials || (query && searchMode === "initials");
+			if((useNames && useInitials) || (query && (names || initials))) throw new Error("Use one name search mode");
 		} catch(error) {
 			res.status(400).send(error instanceof Error ? error.message : "Invalid excluded filters");
 			return;
@@ -463,6 +475,10 @@ export default class PeopleRouter {
 		}
 		where = andWhere(where, buildLocationIncludesWhere(filtersRaw));
 		where = andWhere(where, buildExcludedFiltersWhere(excludedFilters));
+		if(filtersRaw.initials) {
+			where = andWhere(where, { [Op.or]: getFilterValues(filtersRaw, "initials")
+				.map(value => buildInitialsSearch(normalizeInitials(value)!)) });
+		}
 
 		let searchOrder: OrderItem[] | null = null;
 
@@ -558,12 +574,19 @@ export default class PeopleRouter {
 
 		let people: DirectoryPerson[];
 		try {
-			if(excludedFilters.name) {
-				const ids = await findNameSearchIds(DirectoryPerson.sequelize!, excludedFilters.name[0], async (condition, attributes) =>
-					await DirectoryPerson.findAll({
-						where: andWhere(where, condition), attributes, raw: true,
-					}) as unknown as NameSearchCandidate[]);
-				if(ids.length) where = andWhere(where, { id: { [Op.notIn]: ids } });
+			// Resolve each phrase independently so a strong match for one name
+			// cannot suppress fuzzy matches for another. Union before pagination.
+			for(const [terms, exclude] of [[filtersRaw.name, false], [excludedFilters.name, true]] as const) {
+				if(!terms) continue;
+				const ids = new Set<number>();
+				for(const term of new Set<string>(terms)) {
+					const matches = await findNameSearchIds(DirectoryPerson.sequelize!, term, async (condition, attributes) =>
+						await DirectoryPerson.findAll({
+							where: andWhere(where, condition), attributes, raw: true,
+						}) as unknown as NameSearchCandidate[]);
+					for(const id of matches) ids.add(id);
+				}
+				if(!exclude || ids.size) where = andWhere(where, { id: exclude ? { [Op.notIn]: [...ids] } : { [Op.in]: [...ids] } });
 			}
 			let offset = page * pageSize;
 			const rankResults = !yalemojiBrowse && !listMatches && Boolean(query || isBirthdaySearch || suggested

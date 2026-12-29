@@ -35,8 +35,8 @@ export function parseExcludedFilters(input: unknown): ExcludedFilters {
 			throw new Error("Excluded filter values must be an array of nonempty strings");
 		}
 		if(field === "city_state") validateCities(values);
-		if(field === "initials" && values.some(v => !normalizeInitials(v))) throw new Error("Invalid initials");
-		if(field === "name" && (values.length > 1 || values[0]?.length > 200)) throw new Error("Invalid name");
+		if(field === "initials" && (values.length > 10 || values.some(v => !normalizeInitials(v)))) throw new Error("Invalid initials");
+		if(field === "name" && (values.length > 10 || values.some(v => v.length > 200))) throw new Error("Invalid name");
 		if(field === "is_saved" && values.some(v => v !== "true")) throw new Error("Invalid saved filter");
 		if(field === "upi" && values.some(v => !/^\d{8}$/.test(v))) throw new Error("Invalid UPI");
 		if(field === "birth_date" && values.some(value => !/^(?:[1-9]|1[0-2])(?:-(?:[1-9]|[12]\d|3[01]))?$/.test(value))) {

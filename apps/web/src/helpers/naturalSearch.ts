@@ -102,9 +102,15 @@ function cityState(words: string[]) {
 		const city = words.slice(0, -n);
 		if(city.some(w => !localityWord.test(w) || filler.test(w.toLowerCase()) || ignored.test(w) || negative.test(w))) continue;
 		const name = city.join(" ");
-		if(name.length > 100 || name.length < 2 || majors.has(normalize(name)) || colleges.has(normalize(name)) && name.length === 2) continue;
+		if(city.some(w => dotted.test(w)) || name.length > 100 || name.length < 2 || majors.has(normalize(name)) || colleges.has(normalize(name)) && name.length === 2) continue;
 		return capitalize(name) + ", " + state;
 	}
+}
+
+export function hometownTag(label: string, state?: string | null, country?: string | null): SearchTag | null {
+	if(!state) return country ? { field: "address_country", value: country } : null;
+	const pair = cityState(label.split(/[,\s]+/));
+	return pair && pair.endsWith(", " + state) ? { field: "city_state", value: pair } : { field: "address_state", value: state };
 }
 
 export function naturalSearch(input: string, now = new Date()) {
@@ -120,29 +126,44 @@ export function naturalSearch(input: string, now = new Date()) {
 	const classes = new Map([["senior", senior], ["junior", senior + 1], ["sophomore", senior + 2],
 		["freshman", senior + 3], ["freshmen", senior + 3], ["first year", senior + 3], ["first-year", senior + 3]]);
 	const hasDateCue = tokens.some(t => dateCue.test(t.lower));
-	const initialIndex = tokens.findIndex(t => initialsCue.test(t.lower));
-	// Bind a cue to its adjacent initials, never to a college elsewhere in the sentence.
-	let initialsAt = -1;
+	const initialGroups = new Map<number, number>();
 	const initialsLength = (index: number) => {
 		const raw = tokens[index]?.raw.replace(/\./g, "") ?? "";
 		if(pair.test(raw) && (!filler.test(at(index)) || raw === raw.toUpperCase())) return 1;
 		return letter.test(raw) && letter.test(at(index + 1)) ? 2 : 0;
 	};
-	if(initialIndex >= 0) {
-		let after = initialIndex + 1;
+	// A cue can scope a list, but never crosses a preposition or a name cue.
+	for(let i = 0; i < tokens.length; i++) {
+		const token = tokens[i];
+		if(dotted.test(token.raw)) initialGroups.set(i, 1);
+		if(!initialsCue.test(token.lower)) continue;
+		let after = i + 1;
 		while(["of", "are", "is"].includes(at(after))) after++;
-		initialsAt = [initialIndex - 2, initialIndex - 1, after].find(index =>
-			index >= 0 && initialsLength(index) > 0 && (index === after || index + initialsLength(index) === initialIndex)) ?? -1;
+		let end = i;
+		while(end > 0) {
+			const start = [end - 2, end - 1].find(j => j >= 0 && j + initialsLength(j) === end);
+			if(start === undefined) break;
+			initialGroups.set(start, end - start);
+			end = start - Number(["or", "and"].includes(at(start - 1)));
+		}
+		while(initialsLength(after)) {
+			const count = initialsLength(after);
+			initialGroups.set(after, count);
+			after += count;
+			if(["or", "and"].includes(at(after))) after++;
+		}
 	}
-	if(initialsAt < 0) initialsAt = tokens.findIndex(t => dotted.test(t.raw));
-	if(initialsAt < 0 && tokens.length === 1 && Object.hasOwn(US_STATES, at(0).toUpperCase()) && !colleges.has(at(0))) initialsAt = 0;
+	if(tokens.length === 1 && Object.hasOwn(US_STATES, at(0).toUpperCase()) && !colleges.has(at(0))) initialGroups.set(0, 1);
 	const first = tokens.some((t, i) => t.lower === "first" && at(i + 1) === "name");
 	const last = tokens.some((t, i) => t.lower === "last" && at(i + 1) === "name");
-	let mode: NameMode = initialsAt >= 0 ? "initials" : first === last ? "full_name" : first ? "first_name" : "last_name";
+	let mode: NameMode = first === last ? "full_name" : first ? "first_name" : "last_name";
 	let negate = false;
 	let lastExcluded = false;
 	let explicitName = false;
-	const history = tokens.map(t => t.raw);
+	const history = tokens.map((t, i) => {
+		const between = input.slice(t.end, tokens[i + 1]?.start);
+		return t.raw + (dotted.test(t.raw) && between.startsWith(".") ? "." : "") + (/[,;]/.test(between) ? "," : "");
+	});
 	for(let i = 0; i < tokens.length;) {
 		const word = at(i);
 		const before = at(i - 1) === "the" ? at(i - 2) : at(i - 1);
@@ -153,16 +174,17 @@ export function naturalSearch(input: string, now = new Date()) {
 			history[i++] = "";
 			continue;
 		}
-		if(i === initialsAt) {
-			const length = initialsLength(i) || 1;
+		if(initialGroups.has(i)) {
+			const length = initialGroups.get(i)!;
 			if(negate) {
 				const value = tokens.slice(i, i + length).map(t => t.raw).join("");
 				tags.push({ field: "initials", value, excluded: true });
 				marks.push({ field: "initials", value, excluded: true, start: tokens[i].start, end: tokens[i + length - 1].end });
 				negate = false;
 			} else {
-				names.push(i);
-				if(length === 2) names.push(i + 1);
+				const start = tokens[i].start;
+				const end = tokens[i + length - 1].end;
+				marks.push({ field: "initials", start, end, value: input.slice(start, end) });
 			}
 			i += length;
 			continue;
@@ -198,7 +220,7 @@ export function naturalSearch(input: string, now = new Date()) {
 			const standalone = size === tokens.length;
 			const qualifier = after === "home" ? at(i + size + 1) : after;
 			const context = standalone || ["hometown", "country", "state"].includes(qualifier) || negate || ["in", "at", "from", "or", "and", "college", "outside"].includes(before);
-			const collegeContext = context || after === "college" || after === "students" || classes.has(after.replace(/s$/, "")) || majors.has(after);
+			const collegeContext = context || (i > 0 && !!after && colleges.has(phrase) && phrase.length > 2) || after === "college" || after === "students" || classes.has(after.replace(/s$/, "")) || majors.has(after);
 			const majorContext = majorCue.test(before) || majorCue.test(after) || (before === "in" && majorCue.test(at(i - 2)));
 			const college = resolve(colleges, phrase, collegeContext);
 			const major = resolve(majors, phrase, majorContext);
@@ -212,7 +234,7 @@ export function naturalSearch(input: string, now = new Date()) {
 				tag = { field: "address_country", value: parseLocation(raw).address_country! };
 			} else if(qualifier === "state" && (states.has(phrase) || Object.hasOwn(US_STATES, raw.toUpperCase()))) {
 				tag = { field: "address_state", value: states.get(phrase) || raw.toUpperCase() };
-			} else if(city && !initialsCue.test(after)) {
+			} else if(city && !initialsCue.test(after) && !initialGroups.has(i + size - 1)) {
 				tag = { field: "city_state", value: city };
 			} else if(/^(?:(?:people|students|yalies|someone) )?(?:i )?(?:might|may|would|could) know$|^people like me$|^suggestions$/.test(phrase)) {
 				tag = { field: "suggested", value: "true" };
@@ -266,24 +288,38 @@ export function naturalSearch(input: string, now = new Date()) {
 			negate = false;
 			i += size;
 		} else {
-			if(!filler.test(word) && !negate && mode !== "initials") names.push(i);
+			if(!filler.test(word) && !negate) {
+				if(/^[A-Z]{2}$/.test(tokens[i].raw)) {
+					const { raw, start, end } = tokens[i];
+					marks.push({ field: "initials", value: raw, start, end });
+				} else names.push(i);
+			}
 			i++;
 		}
 	}
-	if(initialIndex < 0 && names.length === 1 && /^[A-Z]{2}$/.test(tokens[names[0]].raw)
-		&& !tokens.some(t => nameCue.test(t.lower))) mode = "initials";
 	for(const index of names) {
 		const { raw, start, end } = tokens[index];
-		const field = mode === "initials" ? "initials" : "name";
+		const field = "name";
 		const previous = marks.at(-1);
 		if(previous?.field === field && !previous.excluded && !input.slice(previous.end, start).trim()) {
 			previous.end = end;
 			previous.value = input.slice(previous.start, end);
 		} else marks.push({ start, end, field, value: raw });
 	}
-	const text = names.map(index => tokens[index].raw).join(" ");
-	return { text, tags, mode, marks: marks.sort((a, b) => a.start - b.start),
-		history: history.filter(Boolean).join(" ") };
+	marks.sort((a, b) => a.start - b.start);
+	const hasInitials = marks.some(m => m.field === "initials");
+	const mixed = hasInitials && marks.some(m => m.field === "name");
+	if(hasInitials) mode = "initials";
+	const terms = marks.filter(m => (m.field === "initials" || m.field === "name") && !m.excluded);
+	const alternatives = !(first && last);
+	const tooMany = terms.length > 10 || tags.filter(t => t.field === "name" || t.field === "initials").length > 10;
+	const issue = mixed ? "Use names or initials in one search. Remove one type to continue."
+		: tooMany ? "Search up to 10 names or initials at once." : null;
+	if(alternatives && terms.length > 1 && !issue) {
+		for(const {field, value} of terms) tags.push({field, value});
+	}
+	const text = issue || (alternatives && terms.length > 1) ? "" : terms.map(m => m.value).join(" ");
+	return { text, tags, mode, marks, issue, history: history.filter(Boolean).join(" ") };
 }
 
 // Card taps replace just the selected category and any personal name.
@@ -292,7 +328,7 @@ export function promptForCard(prompt: string, selected: SearchTag) {
 	const locations: SearchField[] = ["city_state", "address_state", "address_country"];
 	const keep = naturalSearch(prompt).tags.filter(tag => tag.field !== selected.field &&
 		!(locations.includes(selected.field) && locations.includes(tag.field)) &&
-		!["netid", "upi"].includes(tag.field));
+		!["netid", "upi", "name", "initials"].includes(tag.field));
 	return [...keep, selected].map(tag => filterPhrase(tag.field, tag.value, tag.excluded)).join(" ");
 }
 
@@ -332,6 +368,7 @@ export function addTags(filters: Record<string, string[]>, tags: SearchTag[]) {
 // Only surface completions that reparse to the same directory request.
 export function prediction(input: string, parsed = naturalSearch(input)) {
 	const mark = parsed.marks.at(-1);
+	if(parsed.issue) return "";
 	if(mark?.field === "initials" && /\sinit$/i.test(input) && input.length <= 196) return "ials";
 	if(!mark || mark.end !== input.trimEnd().length || mark.excluded) return "";
 	const phrase = input.slice(mark.start, mark.end);

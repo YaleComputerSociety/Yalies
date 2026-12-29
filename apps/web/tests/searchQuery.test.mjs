@@ -181,3 +181,34 @@ test("editing a filter preserves the remaining constraints", () => {
 		assert.deepEqual(naturalSearch(editAnnotation(phrase, mark, "remove")).marks.map(m => m.value), original.slice(1).map(m => m.value));
 	}
 });
+
+test("names and initials support alternatives but never mix", () => {
+	for(const [prompt, field, values] of [
+		["Alex Chen or Sam Lee", "name", ["Alex Chen", "Sam Lee"]],
+		["Alex, Sam", "name", ["Alex", "Sam"]],
+		["td or bk initials", "initials", ["td", "bk"]],
+		["initials JD, YF in BK", "initials", ["JD", "YF"]],
+		["T.D. or J.D.", "initials", ["T.D", "J.D"]],
+		["YF JD", "initials", ["YF", "JD"]],
+	]) {
+		const parsed = naturalSearch(prompt);
+		assert.equal(parsed.issue, null, prompt);
+		assert.equal(parsed.text, "", prompt);
+		assert.deepEqual(Array.from(addTags({}, parsed.tags)[field]), values, prompt);
+		assert.deepEqual(naturalSearch(parsed.history).tags, parsed.tags, prompt);
+	}
+	for(const phrase of ["Alex or TD initials", "T.D. and Sam", "YF Alex", "yav name and JD initials"]) {
+		assert.ok(naturalSearch(phrase).issue, phrase);
+	}
+});
+
+test("a college separates name phrases without splitting full names", () => {
+	const input = "alex chen berkeley bro";
+	const result = naturalSearch(input);
+	assert.equal(result.issue, null);
+	assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), {
+		college: ["Berkeley College"], name: ["alex chen", "bro"],
+	});
+	assert.deepEqual(Array.from(result.marks, m => m.field), ["name", "college", "name"]);
+	assert.deepEqual(naturalSearch(acceptPrediction(input)).tags, result.tags);
+});
