@@ -48,7 +48,8 @@
 	span {
 		--accent: var(--color-primary-light);
 		--line: var(--accent);
-		strong { color: var(--accent); font-weight: 550; }
+		color: var(--accent);
+		strong { color: var(--color-text); font-weight: inherit; }
 		background: linear-gradient(var(--line), var(--line)) left bottom / 100% 2px no-repeat;
 		padding-left: 1.45em;
 		padding-bottom: 3px;
