@@ -15,7 +15,7 @@ import SaveToListButton from "./SaveToListButton";
 import { getSavedEntry, useSavedLists } from "@/hooks/useSavedLists";
 import { formatCardCollegeYear, formatCardMajor } from "@/helpers/cardLabels";
 import type { SearchTag } from "@/helpers/naturalSearch";
-import MajorIcon from "./MajorIcon";
+import MajorIcon, { majorColor } from "./MajorIcon";
 
 export const CardFilterContext = createContext<((person: Person, tag: SearchTag) => void) | null>(null);
 
@@ -79,9 +79,10 @@ export default function PeopleGrid({
 
 		const chip = (kind: string, label: string, tag: SearchTag | null, icon: React.ReactNode) => {
 			if(!label) return null;
+			const style = tag?.field === "major" ? { "--ink": majorColor(tag.value) } as React.CSSProperties : undefined;
 			const content = <>{icon}<span title={label}>{label}</span></>;
-			if(!filterBy || !tag) return <div key={kind} data-chip={kind} className={styles.row}>{content}</div>;
-			return <button type="button" key={kind} data-chip={kind} className={styles.row}
+			if(!filterBy || !tag) return <div key={kind} data-chip={kind} style={style} className={styles.row}>{content}</div>;
+			return <button type="button" key={kind} data-chip={kind} style={style} className={styles.row}
 				title={`Filter by ${tag.value}`} aria-label={`Filter by ${tag.value}`} onClick={event => {
 					event.stopPropagation();
 					filterBy(person, tag);

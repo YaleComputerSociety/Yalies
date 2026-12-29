@@ -43,9 +43,13 @@ const colors: Record<MajorIconKind, string> = {
 	book: "--major-book",
 };
 
+export function majorColor(major: string) {
+	return `var(${colors[getMajorIconKind(major)]})`;
+}
+
 export default function MajorIcon({ major }: { major: string }) {
 	const kind = getMajorIconKind(major);
-	const style = { color: `var(${colors[kind]})` };
+	const style = { color: majorColor(major) };
 	if(kind === "planet") {
 		return <svg style={style} viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" focusable="false">
 			<circle cx="12" cy="12" r="6" fill="currentColor" />

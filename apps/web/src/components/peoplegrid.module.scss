@@ -955,17 +955,17 @@
 					padding: 1.45cqw 3.5cqw;
 					border-radius: 999px;
 					span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-					svg { color: inherit; opacity: .85; }
+					svg { color: inherit; opacity: 1; }
 					&[data-chip] {
-						color: var(--ink);
+						color: color-mix(in srgb, var(--ink) 62%, var(--color-text));
+						box-shadow: inset 0 0 0 1px var(--ink);
+						svg { color: var(--ink); }
 						background: color-mix(in srgb, var(--ink) 10%, shared.$card-background-color);
 					}
 					&[data-chip="college_year"] { --ink: #185594; }
-					&[data-chip="major"] { --ink: #6943a0; }
 					&[data-chip="hometown"] { --ink: #146850; }
 					:global([data-theme="dark"]) & {
 						&[data-chip="college_year"] { --ink: #90c8ff; }
-						&[data-chip="major"] { --ink: #d0afff; }
 						&[data-chip="hometown"] { --ink: #80dfc3; }
 					}
 				}
