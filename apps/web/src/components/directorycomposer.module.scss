@@ -48,6 +48,7 @@
 	span {
 		--accent: var(--color-primary-light);
 		--line: var(--accent);
+		strong { color: var(--accent); font-weight: 550; }
 		background: linear-gradient(var(--line), var(--line)) left bottom / 100% 2px no-repeat;
 		padding-left: 1.45em;
 		padding-bottom: 3px;
@@ -168,19 +169,40 @@
 .popup {
 	box-sizing: border-box;
 	z-index: 1100;
-	padding: 14px;
-	border: 1px solid var(--color-border);
-	border-radius: 16px;
-	box-shadow: var(--shadow-lg);
-	background: var(--color-surface);
+	padding: 12px;
+	border: 1px solid color-mix(in srgb, var(--color-border) 75%, white);
+	border-radius: 17px;
+	box-shadow: var(--shadow-lg), inset 0 1px 0 #ffffff24;
+	background: color-mix(in srgb, var(--color-surface) 82%, transparent);
+	backdrop-filter: blur(22px) saturate(150%);
+	-webkit-backdrop-filter: blur(22px) saturate(150%);
 	color: var(--color-text);
 	font-size: 15px;
 	overflow: auto;
 	overflow-wrap: anywhere;
 	outline: none;
-	p { margin: 0 0 12px; line-height: 1.45; }
+	header {
+		display: flex;
+		align-items: center;
+		gap: 9px;
+		span { display: grid; place-items: center; min-width: 24px; font-size: 18px; }
+		img { width: 21px; max-height: 25px; }
+	}
+	p { margin: 0; font-size: 13px; line-height: 1.4; }
+	input {
+		box-sizing: border-box;
+		width: 100%;
+		padding: 8px;
+		margin: 10px 0;
+		border: 1px solid var(--color-border);
+		border-radius: 10px;
+		font: inherit;
+		font-size: 16px;
+		color: inherit;
+		background: color-mix(in srgb, var(--color-surface) 68%, transparent);
+	}
 	button { flex: 1; padding: 9px; }
-	button:first-child { color: var(--color-text); background: var(--color-surface-active); }
+	button:first-child:not(:only-child) { color: var(--color-text); background: var(--color-surface-active); }
 }
 .icon b { font-size: .8em; letter-spacing: -.05em; }
 .issue { margin: 6px 10px; font-size: 14px; color: var(--color-text-secondary); }
@@ -191,5 +213,5 @@
 	width: 1.1em;
 	height: 1em;
 	background: currentColor;
-	mask: center / contain no-repeat;
+	mask: url("/icons/yalemoji.svg") center / contain no-repeat;
 }

@@ -397,7 +397,7 @@ export default function HomePage() {
 			<MobileLoadingOverlay ready={isCompact !== null && !isSearching} />
 			<NavbarContent onLogoClick={() => runSearch("")} onFeelingLucky={onFeelingLucky} />
 			<Notifications />
-			<DirectoryComposer value={searchboxText} change={value => {
+			<DirectoryComposer submitted={prompt === searchboxText} value={searchboxText} change={value => {
 				if(!value && prompt) runSearch("");
 				else setSearchboxText(value);
 			}} submit={runSearch} busy={isSearching} addAll={addAllToList}>

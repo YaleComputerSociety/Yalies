@@ -463,10 +463,13 @@ test("Composer decorates original text and card filters keep the clicked person 
   const input = page.getByRole("searchbox", { name: "Search Yalies" });
   await input.fill("Girls in berekely");
   await expect(input).toHaveText("Girls in berekely");
+  await expect(input.locator("span")).toHaveCount(0);
+  await input.press("Space");
   await expect(input.locator("span")).toHaveCount(1);
-  await expect(input.locator('[data-field="college"]')).toHaveText("berekely");
+  await expect(input.locator('[data-field="college"]')).toHaveText("in berekely");
   await input.fill("People not in Franklin");
-  await expect(input.locator("[data-excluded]")).toHaveText("Franklin");
+  await input.press("Space");
+  await expect(input.locator("[data-excluded]")).toHaveText("not in Franklin");
   await input.fill("CS Majors in BK");
   await input.press("Enter");
   await expect.poll(() => last).toMatchObject({
@@ -493,6 +496,9 @@ test("composer accepts hints, explains hometowns, and prevents mixed name modes"
   });
   await page.goto(web);
   const input = page.getByRole("searchbox");
+  await input.fill("td");
+  await expect(input).toHaveAttribute("data-suggestion", " college");
+  await expect(input.locator("[data-field]")).toHaveCount(0);
   await input.fill("td ");
   await expect(input).toHaveAttribute("data-suggestion", "college");
   await input.press("Enter");
@@ -501,6 +507,21 @@ test("composer accepts hints, explains hometowns, and prevents mixed name modes"
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect(input).toHaveText("td initials");
   await expect.poll(() => last).toMatchObject({ searchMode: "initials", query: "td" });
+  await input.fill("people without cs major ");
+  const phrase = input.locator('[data-field="major"]');
+  await expect(phrase).toHaveText("without cs major");
+  await expect(phrase.locator("strong")).toHaveText(["without", "major"]);
+  await page.getByRole("button", { name: /Edit major/ }).click();
+  await page.getByRole("button", { name: "Invert", exact: true }).click();
+  await expect(input).toHaveText("people cs major");
+  await page.getByRole("button", { name: /Edit major/ }).click();
+  await page.getByRole("button", { name: "Invert", exact: true }).click();
+  await expect(input).toHaveText("people without cs major");
+  await page.getByRole("button", { name: /Edit major/ }).click();
+  await page.getByLabel("Filter phrase").fill("econ major");
+  await page.getByRole("dialog", { name: "Edit filter" }).getByText("Save").click();
+  await expect(input).toHaveText("people econ major");
+  await expect.poll(() => last?.filters).toMatchObject({ major: ["Economics"] });
   await input.fill("grand rapids mi");
   await input.press("Enter");
   await page.getByRole("button", { name: /Edit city, state/ }).click();
@@ -508,7 +529,7 @@ test("composer accepts hints, explains hometowns, and prevents mixed name modes"
   await expect(popup).toContainText("Grand Rapids, MI");
   await popup.getByText("Invert").click();
   await expect.poll(() => last?.exclude_filters).toMatchObject({ city_state: ["Grand Rapids, MI"] });
-  await input.fill("Alex or YF initials");
+  await input.fill("Alex or YF initials ");
   await expect(page.getByRole("button", { name: "Search", exact: true })).toBeDisabled();
   await input.fill("alex chen berkeley bro");
   await input.press("Enter");
