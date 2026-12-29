@@ -59,3 +59,41 @@ test("natural queries resolve to real directory filters and retain name fragment
 		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), expected, input);
 	}
 });
+
+test("composer uses the original ranges and drops unsupported attributes", () => {
+	const phrase = "Girls in berekely";
+	const parsed = naturalSearch(phrase);
+	assert.equal(parsed.text, "");
+	assert.equal(parsed.history, "in berekely");
+	assert.equal(parsed.marks.length, 1);
+	assert.equal(parsed.marks[0].value, "Berkeley College");
+	assert.equal(phrase.slice(parsed.marks[0].start, parsed.marks[0].end), "berekely");
+});
+
+test("natural prompts, dates, negative scope and explicit names", () => {
+	for(const [input, text, mode, filters] of [
+		["People in Berkeley", "", "full_name", {college:["Berkeley College"]}],
+		["People I might know", "", "full_name", {suggested:["true"]}],
+		["People with a Yalemoji", "", "full_name", {has_yalemoji:["true"]}],
+		["People not in Franklin", "", "full_name", {exclude_college:["Benjamin Franklin College"]}],
+		["September birthdays", "", "full_name", {birth_date:["9"]}],
+		["No Mar", "", "full_name", {exclude_birth_date:["3"]}],
+		["No March birthdays in BK", "", "full_name", {exclude_birth_date:["3"],college:["Berkeley College"]}],
+		["CS majors without a yalemoji", "", "full_name", {major:["Computer Science"],exclude_has_yalemoji:["true"]}],
+		["named Franklin", "Franklin", "full_name", {}],
+		["May first name", "May", "first_name", {}],
+		["last name Chen in JE", "Chen", "last_name", {college:["Jonathan Edwards College"]}],
+		["intials BK", "BK", "initials", {}],
+		["A.L. initials", "A.L", "initials", {}],
+		["people born Feb 29", "", "full_name", {birth_date:["2-29"]}],
+		["people in BK or JE not from Michigan", "", "full_name",
+			{college:["Berkeley College","Jonathan Edwards College"],exclude_address_state:["MI"]}],
+		["girls", "", "full_name", {}],
+	]) {
+		const result = naturalSearch(input);
+		assert.equal(result.text, text, input);
+		assert.equal(result.mode, mode, input);
+		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), filters, input);
+		assert.ok(result.marks.every((mark, i) => mark.start >= (result.marks[i-1]?.end ?? 0) && mark.end <= input.length));
+	}
+});
