@@ -148,7 +148,13 @@ temporary keys, so recovery and cross-worker deduplication are unavailable. The 
 plaintext to perform the search. Only stored query text is encrypted. Discovery counts
 still use viewer and result NetIDs, timestamps and search modes. No query text is sent to GA.
 
-After all old writers have stopped, back up the database, test on a copy, build the backend
-and run `node apps/api/scripts/encrypt-recents.mjs` with DATABASE_URL and the same key.
-The script encrypts older terms and retires old unkeyed request hashes. Rerun after any
-rollback to old writers. Old analytics records and database backups require separate retention review.
+After all old writers have stopped, run the following once against the intended database.
+This permanently removes legacy search activity, including its contribution to weekly discovery
+counts. It preserves encrypted records from the new deployment. No startup or CI job deletes data.
+
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/migrations/reset-legacy-searches.sql
+```
+
+Backups and analytics are separate. The private history window is a read restriction only.
+Encrypted entries remain in PostgreSQL beyond 24 hours.
