@@ -91,7 +91,7 @@ export default function HomePage() {
 	const listMatchRequest = useMemo(() => {
 		const hasSelectedFilter = Object.entries(filters ?? {}).some(([field, values]) =>
 			values.some(value => field !== "school" || value !== YALE_COLLEGE));
-		if(!isAuthenticated || !filters || !hasSelectedFilter) return null;
+		if(!isAuthenticated || !filters || (!hasSelectedFilter && !query)) return null;
 		const { filterObject, excludedFilterObject } = splitFilterSelections(filters);
 		return JSON.stringify({
 			query: query || null, searchMode, filters: filterObject, exclude_filters: excludedFilterObject,
@@ -348,9 +348,8 @@ export default function HomePage() {
 
 	const filtersAreDefault = filtersAreDefaultBrowse(filters);
 	const activeListMatches = listMatches?.request === listMatchRequest ? listMatches : null;
-	const addAllToList = listMatchRequest && (!activeListMatches || activeListMatches.count <= MAX_FILTER_LIST_MATCHES)
-		? <AddAllToListButton key={listMatchRequest} netids={activeListMatches?.netids ?? null} />
-		: null;
+	const canAdd = searchboxText === prompt && activeListMatches && activeListMatches.count <= MAX_FILTER_LIST_MATCHES;
+	const addAllToList = <AddAllToListButton key={listMatchRequest} netids={canAdd ? activeListMatches.netids : null} />;
 
 	const visibleBirthdays = viewerMissingYaleMoji
 		? birthdayPeople.filter(person => person.yalemoji?.png_url || person.yalemoji_background_url)
@@ -360,6 +359,7 @@ export default function HomePage() {
 
 	const runSearch = (text: string, pin: Person | null = null) => {
 		const parsed = naturalSearch(text);
+		if(parsed.issue) { setSearchboxText(text); return; }
 		invalidateHomeCache();
 		pendingSubmission.current = parsed.marks.length ? { text: parsed.history, query: parsed.text } : null;
 		setPrompt(text);
@@ -400,11 +400,10 @@ export default function HomePage() {
 			<DirectoryComposer value={searchboxText} change={value => {
 				if(!value && prompt) runSearch("");
 				else setSearchboxText(value);
-			}} submit={runSearch} busy={isSearching}>
+			}} submit={runSearch} busy={isSearching} addAll={addAllToList}>
 				{netid && <SearchHistory key={netid} repeat={(text, mode) => runSearch(mode === "initials" ? "initials " + text : text)} />}
 				<button onClick={() => chooseView(!cards)}>{cards ? "Classic" : "Cards"}</button>
 				{pinned && <button onClick={() => setPinned(null)}>Unpin {pinned.first_name}</button>}
-				{addAllToList}
 				<a href="/whats-new">What’s new</a>
 			</DirectoryComposer>
 			{searchError && (

@@ -1,9 +1,15 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { COLLEGE_SHIELDS } from "@/consts";
 import { COLLEGE_ABBREVIATIONS } from "@/helpers/cardLabels";
-import { naturalSearch } from "@/helpers/naturalSearch";
+import { acceptPrediction, editAnnotation, naturalSearch, prediction, type Annotation } from "@/helpers/naturalSearch";
+import { createPortal } from "react-dom";
+import { US_STATES } from "yalies-shared";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { faHouse, faCakeCandles, faGraduationCap, faBookmark, faUsers, faFaceSmile, faIdCard } from "@fortawesome/free-solid-svg-icons";
+import MajorIcon, { majorColor } from "./MajorIcon";
+import { usePopoverPosition } from "@/hooks/usePopoverPosition";
 import styles from "./directorycomposer.module.scss";
 
 const examples = ["People in Berkeley", "People I might know", "People with a Yalemoji",
@@ -15,9 +21,36 @@ const colors: Record<string, string> = {
 	SM: "#009e6d", SY: "#00538d", TC: "#545861", TD: "#ed1b2e",
 };
 
+const labels = {
+	college: "college", major: "major", year: "class year", address_country: "home country",
+	address_state: "home state", city_state: "city, state", birth_date: "birthday", name: "name",
+	initials: "initials", netid: "NetID", upi: "UPI", is_saved: "saved contacts",
+	has_yalemoji: "people with a YaleMoji", suggested: "people you might know",
+};
+
+function filterLabel({ field, value }: Annotation) {
+	if(value === "true") return labels[field];
+	if(field === "address_state") value = US_STATES[value] ?? value;
+	if(field === "birth_date") {
+		const [month, day] = value.split("-").map(Number);
+		value = new Date(2000, month - 1, day || 1).toLocaleDateString("en-US", { month: "long", day: day ? "numeric" : undefined });
+	}
+	return labels[field] + " “" + value + "”";
+}
+
+function FilterIcon({ mark }: { mark: Annotation }) {
+	if(mark.field === "name" || mark.field === "initials") return <b aria-hidden="true">{mark.field === "name" ? "Aa" : "AA"}</b>;
+	if(mark.field === "major") return <MajorIcon major={mark.value} />;
+	if(mark.field === "college") return <img alt="" src={COLLEGE_SHIELDS[COLLEGE_ABBREVIATIONS[mark.value]]} />;
+	const icon = { city_state: faHouse, address_state: faHouse, address_country: faHouse, year: faGraduationCap,
+		birth_date: faCakeCandles, is_saved: faBookmark, suggested: faUsers,
+		has_yalemoji: faFaceSmile, netid: faIdCard, upi: faIdCard }[mark.field];
+	return <FontAwesomeIcon icon={icon} />;
+}
+
 // Use text offsets, not DOM node references, so inserting a crest or removing
 // a decoration does not move the caret. Decorations contain no editable text.
-function decorate(box: HTMLElement, text: string) {
+function decorate(box: HTMLElement, text: string, marks: Annotation[]) {
 	const selection = window.getSelection();
 	const editing = document.activeElement === box && selection && box.contains(selection.anchorNode);
 	function offset(node: Node | null, index: number) {
@@ -31,7 +64,7 @@ function decorate(box: HTMLElement, text: string) {
 	const previous = new Set(Array.from(box.querySelectorAll("span"), span => span.dataset.key));
 	const fragment = document.createDocumentFragment();
 	let cursor = 0;
-	for(const mark of naturalSearch(text).marks) {
+	for(const mark of marks) {
 		if(mark.start > cursor) fragment.append(text.slice(cursor, mark.start));
 		const span = document.createElement("span");
 		span.dataset.field = mark.field;
@@ -39,11 +72,9 @@ function decorate(box: HTMLElement, text: string) {
 		if(!previous.has(span.dataset.key)) span.dataset.enter = "";
 		if(mark.excluded) span.dataset.excluded = "";
 		const code = mark.field === "college" ? COLLEGE_ABBREVIATIONS[mark.value] : null;
-		if(code && COLLEGE_SHIELDS[code]) {
-			span.style.setProperty("--accent", colors[code]);
-			span.style.setProperty("--crest", `url("${COLLEGE_SHIELDS[code]}")`);
-		}
-		span.title = (mark.excluded ? "Exclude " : "") + (mark.value === "true" ? mark.field.replace(/_/g, " ") : mark.value);
+		if(code) span.style.setProperty("--accent", colors[code]);
+		if(mark.field === "major") span.style.setProperty("--accent", majorColor(mark.value));
+		span.title = filterLabel(mark);
 		span.textContent = text.slice(mark.start, mark.end);
 		fragment.append(span);
 		cursor = mark.end;
@@ -62,21 +93,52 @@ function decorate(box: HTMLElement, text: string) {
 	if(editing) selection.setBaseAndExtent(...point(anchor), ...point(focus));
 }
 
-export default function DirectoryComposer({ value, change, submit, busy, children }: {
+export default function DirectoryComposer({ value, change, submit, busy, addAll, children }: {
 	value: string;
 	change: (text: string) => void;
 	submit: (text: string) => void;
 	busy: boolean;
+	addAll: ReactNode;
 	children: ReactNode;
 }) {
+	const parsed = useMemo(() => naturalSearch(value), [value]);
+	const suffix = useMemo(() => prediction(value, parsed), [value, parsed]);
+	const trigger = useRef<HTMLButtonElement | null>(null);
+	const popup = useRef<HTMLDivElement>(null);
+	const [active, setActive] = useState<Annotation | null>(null);
+	const position = usePopoverPosition(!!active, trigger, popup, 265, "start");
 	const input = useRef<HTMLDivElement>(null);
 	const menu = useRef<HTMLDetailsElement>(null);
 	const composing = useRef(false);
 	const [example, setExample] = useState(0);
 	const [focused, setFocused] = useState(false);
 	useLayoutEffect(() => {
-		if(!composing.current) decorate(input.current!, value);
-	}, [value]);
+		setActive(null);
+		const box = input.current!;
+		if(!composing.current) decorate(box, value, parsed.marks);
+		// Buttons sit outside the editable tree. Their hit targets follow the
+		// first line of each decorated phrase through wrapping and resizing.
+		const place = () => {
+			const origin = box.getBoundingClientRect();
+			const buttons = box.parentElement!.querySelectorAll<HTMLButtonElement>("[data-filter-icon]");
+			box.querySelectorAll("span[data-field]").forEach((span, i) => {
+				const rect = span.getClientRects()[0];
+				const button = buttons[i];
+				if(!rect || !button) return;
+				button.style.left = rect.left - origin.left + "px";
+				button.style.top = rect.top - origin.top + rect.height / 2 - 1.5 + "px";
+				button.style.color = getComputedStyle(span).getPropertyValue("--accent");
+			});
+		};
+		place();
+		const resize = new ResizeObserver(place);
+		resize.observe(box);
+		document.fonts.addEventListener("loadingdone", place);
+		return () => {
+			resize.disconnect();
+			document.fonts.removeEventListener("loadingdone", place);
+		};
+	}, [value, parsed]);
 	useEffect(() => {
 		if(value || focused || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 		const timer = setInterval(() => setExample(i => (i + 1) % examples.length), 3500);
@@ -84,6 +146,10 @@ export default function DirectoryComposer({ value, change, submit, busy, childre
 	}, [value, focused]);
 	useEffect(() => {
 		const shortcut = (event: KeyboardEvent) => {
+			if(event.key === "Escape" && popup.current) {
+				setActive(null);
+				trigger.current?.focus();
+			}
 			if(event.key === "Escape" && menu.current && !menu.current.querySelector("dialog[open]")) menu.current.open = false;
 			if(!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
 			event.preventDefault();
@@ -91,61 +157,98 @@ export default function DirectoryComposer({ value, change, submit, busy, childre
 			if(input.current) window.getSelection()?.selectAllChildren(input.current);
 		};
 		const outside = (event: Event) => {
-			if(menu.current && !menu.current.contains(event.target as Node)) menu.current.open = false;
+			if(!popup.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) setActive(null);
+			if(event.type === "pointerdown" && menu.current && !menu.current.contains(event.target as Node)) menu.current.open = false;
 		};
 		document.addEventListener("pointerdown", outside);
+		document.addEventListener("focusin", outside);
 		window.addEventListener("keydown", shortcut);
 		return () => {
 			document.removeEventListener("pointerdown", outside);
+			document.removeEventListener("focusin", outside);
 			window.removeEventListener("keydown", shortcut);
 		};
 	}, []);
 	function edit() {
 		if(composing.current) return;
 		const text = (input.current?.textContent ?? "").replace(/[\r\n\u00a0]/g, " ").slice(0, 200);
-		if(text === value) decorate(input.current!, text);
+		if(text === value) decorate(input.current!, text, parsed.marks);
 		else change(text);
 	}
+	function apply() {
+		if(parsed.issue) return;
+		setActive(null);
+		submit(acceptPrediction(value));
+		input.current?.blur();
+	}
+	function adjust(action: "remove" | "invert") {
+		if(!active) return;
+		setActive(null);
+		submit(editAnnotation(value, active, action));
+		input.current?.focus();
+	}
 	return <div className={styles.composer} role="search" aria-busy={busy}>
-		<button type="button" aria-label="Search" className={styles.search} onClick={() => submit(value)}>
-			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-				<circle cx="10" cy="10" r="7" /><path d="m15.5 15.5 5 5" />
-			</svg>
-		</button>
-		<div className={styles.body}>
-			{!value && <span aria-hidden="true" key={example} className={styles.hint}>{examples[example]}</span>}
-			<div className={styles.editor} ref={input} role="searchbox" aria-label="Search Yalies"
-				aria-keyshortcuts="Control+K Meta+K" contentEditable="plaintext-only" spellCheck={false}
-				autoCapitalize="off" autoCorrect="off" onInput={edit}
-				onCompositionStart={() => { composing.current = true; }}
-				onCompositionEnd={() => { composing.current = false; edit(); }}
-				onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-				onKeyDown={event => {
-					if(composing.current || event.nativeEvent.isComposing) return;
-					if(event.key === "Enter") {
-						event.preventDefault();
-						submit(value);
-						input.current?.blur();
-					} else if(event.key === "Tab" && !event.shiftKey && !value) {
-						event.preventDefault();
-						change(examples[example]);
-						requestAnimationFrame(() => {
-							if(input.current) window.getSelection()?.collapse(input.current, input.current.childNodes.length);
-						});
+		<div className={styles.line}>
+			<button type="button" aria-label="Focus search" className={styles.search} onClick={() => input.current?.focus()}>
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+					<circle cx="10" cy="10" r="7" /><path d="m15.5 15.5 5 5" />
+				</svg>
+			</button>
+			<div className={styles.body}>
+				{!value && <span aria-hidden="true" key={example} className={styles.hint}>{examples[example]}</span>}
+				<div className={styles.editor} ref={input}
+					data-suggestion={focused && suffix ? (/\s$/.test(value) || suffix === "ials" ? "" : " ") + suffix : undefined} role="searchbox" aria-label="Search Yalies"
+					aria-keyshortcuts="Control+K Meta+K" contentEditable="plaintext-only" spellCheck={false}
+					autoCapitalize="off" autoCorrect="off" onInput={edit}
+					onCompositionStart={() => { composing.current = true; }}
+					onCompositionEnd={() => { composing.current = false; edit(); }}
+					onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+					onKeyDown={event => {
+						if(composing.current || event.nativeEvent.isComposing) return;
+						if(event.key === "Enter") {
+							event.preventDefault();
+							apply();
+						} else if(event.key === "Tab" && !event.shiftKey && (!value || suffix)) {
+							event.preventDefault();
+							change(value ? acceptPrediction(value) : examples[example]);
+							requestAnimationFrame(() => {
+								if(input.current) window.getSelection()?.collapse(input.current, input.current.childNodes.length);
+							});
+						}
+					}} />
+				{parsed.marks.map(mark => <button type="button" key={mark.start} data-filter-icon=""
+					className={styles.icon} aria-label={"Edit " + filterLabel(mark)} aria-expanded={active === mark}
+					onClick={event => {
+						trigger.current = event.currentTarget;
+						setActive(active === mark ? null : mark);
+						requestAnimationFrame(() => popup.current?.focus({ preventScroll: true }));
+					}}><FilterIcon mark={mark} /></button>)}
+				{active && createPortal(<div ref={popup} tabIndex={-1} role="dialog" aria-label="Edit filter"
+					className={styles.popup} style={position}>
+					<p>{active.excluded ? "This excludes " : "This searches for "}{filterLabel(active)}.</p>
+					<div>
+						<button onClick={() => adjust("remove")}>Remove</button>
+						{active.field !== "suggested" && <button onClick={() => adjust("invert")}>Invert</button>}
+					</div>
+				</div>, document.body)}
+			</div>
+			{value && <button className={styles.clear} aria-label="Clear search" onClick={() => {
+				submit("");
+				input.current?.focus();
+			}}>×</button>}
+			<details ref={menu} className={styles.options}>
+				<summary aria-label="Directory options">•••</summary>
+				<div className={styles.menu} onClick={event => {
+					if((event.target as Element).closest("a, button:not([aria-expanded])") && !menu.current?.querySelector("dialog[open]")) {
+						menu.current!.open = false;
 					}
-				}} />
+				}}>{children}</div>
+			</details>
 		</div>
-		{value && <button className={styles.clear} aria-label="Clear search" onClick={() => {
-			submit("");
-			input.current?.focus();
-		}}>×</button>}
-		<details ref={menu} className={styles.options}>
-			<summary aria-label="Directory options">•••</summary>
-			<div className={styles.menu} onClick={event => {
-				if((event.target as Element).closest("a, button:not([aria-expanded])") && !menu.current?.querySelector("dialog[open]")) {
-					menu.current!.open = false;
-				}
-			}}>{children}</div>
-		</details>
+		{parsed.issue && <p className={styles.issue} role="status">{parsed.issue}</p>}
+		<div className={styles.actions}>
+			{addAll}
+			<button type="button" className={styles.go} disabled={!!parsed.issue} onClick={apply}>Search</button>
+		</div>
 	</div>;
 }

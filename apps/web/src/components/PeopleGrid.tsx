@@ -14,7 +14,7 @@ import { COLLEGE_SHIELDS } from "@/consts";
 import SaveToListButton from "./SaveToListButton";
 import { getSavedEntry, useSavedLists } from "@/hooks/useSavedLists";
 import { formatCardCollegeYear, formatCardMajor } from "@/helpers/cardLabels";
-import type { SearchTag } from "@/helpers/naturalSearch";
+import { hometownTag, type SearchTag } from "@/helpers/naturalSearch";
 import MajorIcon, { majorColor } from "./MajorIcon";
 
 export const CardFilterContext = createContext<((person: Person, tag: SearchTag) => void) | null>(null);
@@ -96,9 +96,8 @@ export default function PeopleGrid({
 			person.major && person.major.trim().toLowerCase() !== "undeclared" &&
 				chip("major", formatCardMajor(person.major), { field: "major", value: person.major },
 					<MajorIcon major={person.major} />),
-			chip("hometown", hometownText, person.address_state ? { field: "address_state", value: person.address_state }
-				: person.address_country ? { field: "address_country", value: person.address_country } : null,
-			<FontAwesomeIcon icon={faHouse} />),
+			chip("hometown", hometownText, hometownTag(hometownText, person.address_state, person.address_country),
+				<FontAwesomeIcon icon={faHouse} />),
 			<BirthdayChip key="birthday" person={person} />,
 		];
 

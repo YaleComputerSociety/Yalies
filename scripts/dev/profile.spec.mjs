@@ -481,3 +481,36 @@ test("Composer decorates original text and card filters keep the clicked person 
   const matches = page.getByRole("region", { name: "Similar people" });
   await expect(matches.getByRole("heading", { level: 3 })).toHaveText(["Alex Lee", "Sam Lee"]);
 });
+
+test("composer accepts hints, explains hometowns, and prevents mixed name modes", async ({ page }) => {
+  let last;
+  await intercept(page, { ...profileResponses, [API.filters]: { school: ["Yale College"] } }, (route, path) => {
+    if (path === API.peopleListMatches) return route.fulfill({ json: { netids: [], count: 0 } });
+    if (path !== API.people) return route.abort();
+    const body = route.request().postDataJSON();
+    if (body.submission) last = body;
+    return route.fulfill({ json: [] });
+  });
+  await page.goto(web);
+  const input = page.getByRole("searchbox");
+  await input.fill("td ");
+  await expect(input).toHaveAttribute("data-suggestion", "college");
+  await input.press("Enter");
+  await expect(input).toHaveText("td college");
+  await input.fill("td init");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(input).toHaveText("td initials");
+  await expect.poll(() => last).toMatchObject({ searchMode: "initials", query: "td" });
+  await input.fill("grand rapids mi");
+  await input.press("Enter");
+  await page.getByRole("button", { name: /Edit city, state/ }).click();
+  const popup = page.getByRole("dialog", { name: "Edit filter" });
+  await expect(popup).toContainText("Grand Rapids, MI");
+  await popup.getByText("Invert").click();
+  await expect.poll(() => last?.exclude_filters).toMatchObject({ city_state: ["Grand Rapids, MI"] });
+  await input.fill("Alex or YF initials");
+  await expect(page.getByRole("button", { name: "Search", exact: true })).toBeDisabled();
+  await input.fill("alex chen berkeley bro");
+  await input.press("Enter");
+  await expect.poll(() => last?.filters).toMatchObject({ name: ["alex chen", "bro"], college: ["Berkeley College"] });
+});
