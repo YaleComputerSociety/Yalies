@@ -36,7 +36,10 @@
 	}
 }
 
-.dropdown {
+.dropdown.dropdown {
+	// Above the sticky navbar, which can hold the search.
+	z-index: 2100;
+
 	&:focus {
 		outline: none;
 	}

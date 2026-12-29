@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useId, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCake } from "@fortawesome/free-solid-svg-icons";
 import { type Person } from "yalies-shared";
 import CardYaleMoji from "./CardYaleMoji";
 import { getExpandedYaleMoji, setExpandedYaleMoji, subscribeExpandedYaleMoji } from "@/hooks/expandedYaleMoji";
+import { BIRTHSTONES } from "@/helpers/chipColors";
 import styles from "./peoplegrid.module.scss";
 import { useSession } from "./NavigationShell";
 
@@ -27,7 +28,27 @@ export default function PersonCardShell({ person, onOpen, children, notePreview,
 	const expanded = hasYaleMoji && activeCard === cardId;
 	const setExpanded = (next: boolean) => setExpandedYaleMoji(cardId, next);
 	useEffect(() => () => setExpandedYaleMoji(cardId, false), [cardId]);
+	// ID cards mark where the Yalemoji belongs in the name. It stays a sibling of the
+	// content, which goes inert when expanded, so copy the slot's position instead.
+	const cardRef = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		const element = cardRef.current;
+		const slot = element?.querySelector<HTMLElement>("[data-yalemoji-slot]");
+		if(!element || !slot) return;
+		const place = () => {
+			// Offsets ignore the transforms used by stacked mobile decks.
+			element.style.setProperty("--yalemoji-size", `${slot.offsetWidth}px`);
+			element.style.setProperty("--yalemoji-right", `${element.clientWidth - slot.offsetLeft - slot.offsetWidth}px`);
+			element.style.setProperty("--yalemoji-bottom", `${element.clientHeight - slot.offsetTop - slot.offsetHeight / 2}px`);
+		};
+		const observer = new ResizeObserver(place);
+		observer.observe(element);
+		observer.observe(slot.previousElementSibling!);
+		place();
+		return () => observer.disconnect();
+	}, [children]);
 	const card = <div
+		ref={cardRef}
 		className={styles.person}
 		data-reveal={revealIndex !== undefined || undefined}
 		style={revealIndex === undefined ? undefined : { animationDelay: `${revealIndex * 22}ms` }}
@@ -72,9 +93,14 @@ export function BirthdayChip({ person }: { person: Pick<Person, "birth_month" | 
 
 	const date = new Date(2000, month - 1, day).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 	const today = new Date();
+	const gem = BIRTHSTONES[month - 1];
+	const gemStyle = gem && {
+		"--deep": gem.deep, "--mid": gem.mid, "--bright": gem.bright, "--glow": gem.glow,
+		"--tone": gem.tone, "--tone-dark": gem.toneDark, "--on-gem": gem.text,
+	} as CSSProperties;
 	const content = <><FontAwesomeIcon icon={faCake} /><span>{date}</span></>;
 	if(month !== today.getMonth() + 1 || day !== today.getDate()) {
-		return <div className={styles.row}>{content}</div>;
+		return <div data-chip="birthday" style={gemStyle} className={styles.row}>{content}</div>;
 	}
 
 	const celebrate = (event: MouseEvent<HTMLButtonElement>) => {
@@ -114,7 +140,7 @@ export function BirthdayChip({ person }: { person: Pick<Person, "birth_month" | 
 	};
 
 	return <>
-		<button type="button" className={`${styles.row} ${styles.birthday_today}`}
+		<button type="button" data-birthday="today" style={gemStyle} className={`${styles.row} ${styles.birthday_today}`}
 			aria-label={`Celebrate today's birthday, ${date}`} onClick={celebrate}>
 			{content}
 		</button>

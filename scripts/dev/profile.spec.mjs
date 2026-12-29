@@ -360,7 +360,8 @@ for (const [width, columns] of [[390, 1], [900, 3], [1280, 4]]) {
       [API.profileMeFull]: { profile: { netid: student.netid }, person: { ...student, college } },
     }, (route, path) => path === API.people ? route.fulfill({ json: people }) : route.abort());
     await page.goto(web);
-    await page.getByLabel("Directory options").click();
+    const compact = width <= 1024;
+    if (compact) await page.getByLabel("Directory options").click();
     await expect(page.getByRole("button", { name: /feeling lucky/i })).toHaveCount(0);
     await page.getByRole("button", { name: "Cards", exact: true }).click();
     const birthdays = page.getByRole("region", { name: "Birthdays Today" });
@@ -391,34 +392,13 @@ for (const [width, columns] of [[390, 1], [900, 3], [1280, 4]]) {
     await input.press("Enter");
     await expect(page.getByRole("region", { name: "Class of 2029" })).toBeVisible();
     await expect(birthdays).toHaveCount(0);
-    await page.getByLabel("Directory options").click();
     const classic = page.getByRole("button", { name: "Classic", exact: true });
     await classic.click();
     await page.reload();
-    await page.getByLabel("Directory options").click();
+    if (compact) await page.getByLabel("Directory options").click();
     await expect(page.getByRole("button", { name: "Cards", exact: true })).toBeVisible();
   });
 }
-
-test("recent search reruns the submitted text and mode", async ({ page }) => {
-  let submission;
-  await intercept(page, {
-    ...profileResponses,
-    [API.filters]: { school: ["Yale College"], year: [], college: [], major: [] },
-    [API.peopleHistory]: [{ query: "AL", mode: "initials", at: new Date().toISOString() }],
-  }, (route, path) => {
-    if (path !== API.people) return route.abort();
-    const body = route.request().postDataJSON();
-    if (body.submission) submission = body;
-    return route.fulfill({ json: [] });
-  });
-  await page.goto(web);
-  await page.getByLabel("Directory options").click();
-  await page.getByRole("button", { name: "Recent searches" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: /AL · Initials/ }).click();
-  await expect.poll(() => submission).toMatchObject({ submission: "initials AL", query: "AL", searchMode: "initials", page: 0 });
-  await expect(page.getByRole("dialog", { name: "Recent searches" })).toHaveCount(0);
-});
 
 test("Composer decorates original text and card filters keep the clicked person first", async ({ page }) => {
   const college = "Berkeley College";
@@ -438,7 +418,6 @@ test("Composer decorates original text and card filters keep the clicked person 
     return route.fulfill({ json: body.query ? [alex] : [peer, alex] });
   });
   await page.goto(web);
-  await page.getByLabel("Directory options").click();
   await page.getByRole("button", { name: "Cards", exact: true }).click();
   await expect(page.getByRole("group", { name: "Search mode" })).toHaveCount(0);
   const input = page.getByRole("searchbox", { name: "Search Yalies" });
@@ -485,7 +464,7 @@ test("composer accepts hints, explains hometowns, and prevents mixed name modes"
   await input.press("Enter");
   await expect(input).toHaveText("td college");
   await input.fill("td init");
-  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await input.press("Enter");
   await expect(input).toHaveText("td initials");
   await expect.poll(() => last).toMatchObject({ searchMode: "initials", query: "td" });
   await input.fill("people without cs major ");
@@ -511,7 +490,12 @@ test("composer accepts hints, explains hometowns, and prevents mixed name modes"
   await popup.getByText("Invert").click();
   await expect.poll(() => last?.exclude_filters).toMatchObject({ city_state: ["Grand Rapids, MI"] });
   await input.fill("Alex or YF initials ");
-  await expect(page.getByRole("button", { name: "Search", exact: true })).toBeDisabled();
+  const issue = page.getByRole("search").locator("p[role=status]");
+  await expect(issue).toBeVisible();
+  const before = last;
+  await input.press("Enter");
+  await expect(issue).toBeVisible();
+  expect(last).toBe(before);
   await input.fill("alex chen berkeley bro");
   await input.press("Enter");
   await expect.poll(() => last?.filters).toMatchObject({ name: ["alex chen", "bro"], college: ["Berkeley College"] });
@@ -537,3 +521,92 @@ for (const control of ["Clear search", "Remove"]) {
     await expect(input).toHaveText("Alex");
   });
 }
+
+test("card photos stay one size while long details shrink to fit @safari", async ({ page }) => {
+  const people = [
+    { major: "History", address: "New Haven, CT" },
+    { major: "Russ, E Eur & Eurasian Studies", address: "London, United Kingdom" },
+    { major: "Near Eastern Languages & Civs", address: "San Buenaventura (Ventura), CA", year: 2028, college: "Visiting International Student" },
+  ].map((details, i) => ({ netid: "fit" + i, first_name: "Christopher", last_name: "Venkataraman", college: "Berkeley College",
+    college_code: i < 2 ? "BK" : undefined, year: 2029, birth_month: 9, birth_day: 27, email: "a@example.com", ...details }));
+  await page.addInitScript(() => localStorage.setItem("yalies-view", "cards"));
+  await intercept(page, profileResponses, (route, path) => {
+    if (path !== API.people) return route.abort();
+    const { filters } = route.request().postDataJSON();
+    return route.fulfill({ json: filters?.birth_month || filters?.college ? [] : people });
+  });
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(web);
+    const cards = page.locator("[data-yalemoji-expanded]");
+    await expect(cards).toHaveCount(people.length);
+    const read = () => cards.evaluateAll(all => all.map(card => {
+      const body = card.querySelector("h3").parentElement;
+      const [head, name, chips, contacts] = body.children;
+      return {
+        photo: head.offsetHeight,
+        clear: chips.offsetTop >= name.offsetTop + name.offsetHeight - 1
+          && chips.offsetTop + chips.offsetHeight <= contacts.offsetTop + 1 && body.scrollHeight <= body.clientHeight + 1,
+        text: parseFloat(getComputedStyle(chips.firstElementChild).fontSize),
+      };
+    }));
+    await expect.poll(async () => (await read()).every(card => card.clear)).toBe(true);
+    const [short, long, longest] = await read();
+    expect(new Set([short.photo, long.photo, longest.photo]).size).toBe(1);
+    expect(long.text).toBeLessThan(short.text);
+    expect(longest.text).toBeGreaterThan(8);
+  }
+});
+
+test("the search sits in the desktop navbar and folds its options on phones @safari", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await intercept(page, profileResponses, (route, path) =>
+    path === API.people ? route.fulfill({ json: [] }) : route.abort());
+  for (const width of [1280, 360]) {
+    const desktop = width > 1024;
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(web);
+    const composer = page.getByRole("search");
+    await expect(composer).toHaveCount(1);
+    await expect(composer.getByRole("button", { name: "Search", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("navigation").getByRole("search")).toHaveCount(desktop ? 1 : 0);
+    const input = composer.getByRole("searchbox");
+    await expect(input).toHaveAttribute("enterkeyhint", "search");
+    const height = async () => (await composer.boundingBox()).height;
+    const closed = await height();
+
+    await composer.getByRole("button", { name: "Try “People in Berkeley”" }).click();
+    await expect(input).toHaveText("People in Berkeley");
+    await expect(input).toBeFocused();
+    expect(await height()).toBeCloseTo(closed, 0);
+
+    // The filter popup must open above the sticky navbar.
+    await input.press("Enter");
+    await page.locator("[data-filter-icon]").click();
+    await page.getByRole("dialog", { name: "Edit filter" }).getByRole("button", { name: "Remove" }).click();
+    await expect(input).toHaveText("People");
+    await page.keyboard.type("Alex");
+    await composer.getByRole("button", { name: "Clear search" }).click();
+    await expect(input).toHaveText("");
+
+    const add = composer.getByRole("button", { name: "Add all to list" });
+    const cards = composer.getByRole("button", { name: "Cards", exact: true });
+    const options = composer.getByRole("button", { name: "Directory options" });
+    if (desktop) {
+      await expect(options).toHaveCount(0);
+      await expect(add).toBeVisible();
+      await expect(cards).toBeVisible();
+      continue;
+    }
+    expect(closed).toBeLessThan(60);
+    await expect(add).toBeHidden();
+    await options.click();
+    await expect(options).toHaveAttribute("aria-expanded", "true");
+    await expect(add).toBeVisible();
+    await expect(cards).toBeVisible();
+    expect(await height()).toBeGreaterThan(closed + 30);
+    await page.keyboard.press("Escape");
+    await expect(cards).toBeHidden();
+    await expect.poll(height).toBeCloseTo(closed, 0);
+  }
+});

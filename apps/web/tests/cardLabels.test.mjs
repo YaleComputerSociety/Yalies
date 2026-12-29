@@ -16,7 +16,7 @@ function load(path, imports = {}) {
 	return exports;
 }
 
-const { MAJOR_ABBREVIATIONS, COLLEGE_SHORT_NAMES, formatCardCollegeYear, formatCardMajor } = load("../src/helpers/cardLabels.ts");
+const { MAJOR_ABBREVIATIONS, COLLEGE_SHORT_NAMES, cardNameLayout, formatCardCollegeYear, formatCardMajor } = load("../src/helpers/cardLabels.ts");
 const { ALLOWED_MAJORS } = load("../../../packages/shared/majors.ts");
 const { getMajorIconKind } = load("../src/helpers/majorIconKind.ts");
 const { choice, searchChoices, searchMajors } = load("../src/helpers/majorSearch.ts", {
@@ -90,4 +90,36 @@ test("major icons follow their subject, including combined and intensive majors"
 	for(const [kind, majors] of Object.entries(groups)) {
 		for(const major of majors) assert.equal(getMajorIconKind(major), kind, major);
 	}
+});
+
+test("ID card names shrink to fit and the Yalemoji follows the longer line", () => {
+	assert.equal(cardNameLayout("Jo", "Park").size, 11);
+	assert.ok(cardNameLayout("Maximiliana", "Featherstonehaugh").size < 11);
+	assert.equal(cardNameLayout("Christopher", "Lee").yalemojiLine, "first");
+	assert.equal(cardNameLayout("Sam", "Example").yalemojiLine, "last");
+	assert.equal(cardNameLayout("Alex", "Alex").yalemojiLine, "last");
+});
+
+test("every month has its own gemstone and every college has a tone", () => {
+	const { BIRTHSTONES, COLLEGE_TONES } = load("../src/helpers/chipColors.ts");
+	const { COLLEGE_ABBREVIATIONS } = load("../src/helpers/cardLabels.ts");
+	assert.equal(BIRTHSTONES.length, 12);
+	assert.equal(new Set(BIRTHSTONES.map(gem => gem.tone)).size, 12);
+	assert.deepEqual(Object.keys(COLLEGE_TONES).sort(), Object.values(COLLEGE_ABBREVIATIONS).sort());
+});
+
+test("chips reorder to save lines, then to fill the first line, with the least movement", () => {
+	const { chipOrder } = load("../src/helpers/chipOrder.ts");
+	// Widths are college, major, hometown, birthday in a row 100 wide with gaps of 2.
+	const order = (...widths) => Array.from(chipOrder(widths, 100, 2)).join("");
+	assert.equal(order(50, 40, 45, 30), "0123", "two full lines stay put");
+	assert.equal(order(20, 40, 60, 20), "0123", "two lines stay put even if three chips could share one");
+	assert.equal(order(34, 99, 90, 34), "0312", "birthday joins college past two long chips");
+	assert.equal(order(45, 60, 50, 34), "0213", "one swap packs three lines into two");
+	assert.equal(order(50, 99, 45, 60), "0213", "hometown joins college past a long major");
+	assert.equal(order(50, 99, 40, 34), "0213", "still three lines, but the first is fuller");
+	assert.equal(order(50, 99, 60, 34), "0312", "birthday fills the first line when hometown cannot");
+	assert.equal(order(50, 99, 40), "021", "the first line fills on two-line cards too");
+	assert.equal(order(70, 99, 90, 40), "0123", "nothing can share a line");
+	assert.equal(order(), "");
 });

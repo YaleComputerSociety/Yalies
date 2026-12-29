@@ -9,7 +9,6 @@ import { Person, API, MAX_FILTER_LIST_MATCHES, YALE_COLLEGE } from "yalies-share
 import { NavbarContent, useSession } from "@/components/NavigationShell";
 import AddAllToListButton from "@/components/AddAllToListButton";
 import Splash from "@/components/Splash";
-import SearchHistory from "@/components/SearchHistory";
 import DirectoryComposer from "@/components/DirectoryComposer";
 import CollegeDeck from "@/components/CollegeDeck";
 import BirthdaySection from "@/components/BirthdaySection";
@@ -392,20 +391,21 @@ export default function HomePage() {
 	const visiblePeople = pinned ? [pinned, ...people.filter(person => pinned.netid
 		? person.netid !== pinned.netid : pinned.upi == null || person.upi !== pinned.upi)] : people;
 	const suggested = Boolean(filters?.suggested?.length);
+	// Desktop shows the search in the navbar, smaller screens at the top of the page.
+	const composer = <DirectoryComposer inNavbar={!isCompact} submitted={prompt === searchboxText} value={searchboxText} change={value => {
+		if(!value && prompt) runSearch("");
+		else setSearchboxText(value);
+	}} submit={runSearch} busy={isSearching} addAll={addAllToList}>
+		<button onClick={() => chooseView(!cards)}>{cards ? "Classic" : "Cards"}</button>
+		{pinned && <button onClick={() => setPinned(null)}>Unpin {pinned.first_name}</button>}
+	</DirectoryComposer>;
 	return (
 		<>
 			<MobileLoadingOverlay ready={isCompact !== null && !isSearching} />
-			<NavbarContent onLogoClick={() => runSearch("")} onFeelingLucky={onFeelingLucky} />
+			<NavbarContent onLogoClick={() => runSearch("")} onFeelingLucky={onFeelingLucky}
+				middleContent={isCompact ? undefined : composer} />
 			<Notifications />
-			<DirectoryComposer submitted={prompt === searchboxText} value={searchboxText} change={value => {
-				if(!value && prompt) runSearch("");
-				else setSearchboxText(value);
-			}} submit={runSearch} busy={isSearching} addAll={addAllToList}>
-				{netid && <SearchHistory key={netid} repeat={(text, mode) => runSearch(mode === "initials" ? "initials " + text : text)} />}
-				<button onClick={() => chooseView(!cards)}>{cards ? "Classic" : "Cards"}</button>
-				{pinned && <button onClick={() => setPinned(null)}>Unpin {pinned.first_name}</button>}
-				<a href="/whats-new">What’s new</a>
-			</DirectoryComposer>
+			{isCompact && composer}
 			{searchError && (
 				<div style={{ textAlign: "center", padding: "20px", color: "#dc3545" }}>
 					{searchError}

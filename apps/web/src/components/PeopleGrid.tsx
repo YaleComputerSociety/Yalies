@@ -4,6 +4,7 @@ import type { ResultPerson } from "@/helpers/yalemojiOrdering";
 import { Person, formatHometown } from "yalies-shared";
 import styles from "./peoplegrid.module.scss";
 import CardDeck from "./CardDeck";
+import ChipRow from "./ChipRow";
 import PersonModal from "./PersonModal";
 import CardContactActions from "./CardContactActions";
 import PersonCardShell, { BirthdayChip } from "./PersonCardShell";
@@ -13,8 +14,9 @@ import InfiniteScroll from "react-infinite-scroll-component";
 import { COLLEGE_SHIELDS } from "@/consts";
 import SaveToListButton from "./SaveToListButton";
 import { getSavedEntry, useSavedLists } from "@/hooks/useSavedLists";
-import { formatCardCollegeYear, formatCardMajor } from "@/helpers/cardLabels";
+import { cardNameLayout, formatCardCollegeYear, formatCardMajor } from "@/helpers/cardLabels";
 import { hometownTag, type SearchTag } from "@/helpers/naturalSearch";
+import { COLLEGE_TONES } from "@/helpers/chipColors";
 import MajorIcon, { majorColor } from "./MajorIcon";
 
 export const CardFilterContext = createContext<((person: Person, tag: SearchTag) => void) | null>(null);
@@ -79,7 +81,11 @@ export default function PeopleGrid({
 
 		const chip = (kind: string, label: string, tag: SearchTag | null, icon: React.ReactNode) => {
 			if(!label) return null;
-			const style = tag?.field === "major" ? { "--ink": majorColor(tag.value) } as React.CSSProperties : undefined;
+			const style = (kind === "major" && tag ? { "--tone": majorColor(tag.value), "--tone-dark": majorColor(tag.value) }
+				: kind === "college_year" && hasCollegeShield ? {
+					"--tone": COLLEGE_TONES[person.college_code!],
+					"--crest": `url(${COLLEGE_SHIELDS[person.college_code!]})`,
+				} : undefined) as React.CSSProperties | undefined;
 			const content = <>{icon}<span title={label}>{label}</span></>;
 			if(!filterBy || !tag) return <div key={kind} data-chip={kind} style={style} className={styles.row}>{content}</div>;
 			return <button type="button" key={kind} data-chip={kind} style={style} className={styles.row}
@@ -98,43 +104,62 @@ export default function PeopleGrid({
 					<MajorIcon major={person.major} />),
 			chip("hometown", hometownText, hometownTag(hometownText, person.address_state, person.address_country),
 				<FontAwesomeIcon icon={faHouse} />),
-			<BirthdayChip key="birthday" person={person} />,
+			Boolean(person.birth_month && person.birth_day) && <BirthdayChip key="birthday" person={person} />,
 		];
 
 
-		const cardContent = (
-			<>
-				<div className={styles.info_box}>
-					<div className={styles.photo_column}>
-						<div className={styles.profile_image_frame}>
-							<img
-								className={styles.profile_image}
-								src={person.image || "/no_image.png"}
-								alt={`${person.first_name} ${person.last_name}`}
-								loading="lazy"
-								decoding="async"
-								onError={event => {
-									if(event.currentTarget.getAttribute("src") === "/no_image.png") return;
-									event.currentTarget.src = "/no_image.png";
-								}}
-							/>
-						</div>
-						<CardContactActions person={person} />
-					</div>
-					<div className={styles.details}>
-						{person.netid && <SaveToListButton person={person} currentListId={currentListId} className={styles.save_to_list} />}
-						<div className={styles.name_row}>
-							<h3 className={styles.name}>
-								<button className={styles.open_profile} onClick={event => {
-									event.stopPropagation();
-									setSelectedPerson(person);
-								}}>{person.first_name} {person.last_name}</button>
-							</h3>
-						</div>
-						{detailRows}
-					</div>
+		const photo = <img
+			className={styles.profile_image}
+			src={person.image || "/no_image.png"}
+			alt={`${person.first_name} ${person.last_name}`}
+			loading="lazy"
+			decoding="async"
+			onError={event => {
+				if(event.currentTarget.getAttribute("src") === "/no_image.png") return;
+				event.currentTarget.src = "/no_image.png";
+			}}
+		/>;
+		const saveButton = person.netid &&
+			<SaveToListButton person={person} currentListId={currentListId} className={styles.save_to_list} />;
+		const nameLayout = cardNameLayout(person.first_name, person.last_name);
+		// PersonCardShell places the Yalemoji over this empty slot.
+		const yalemojiSlot = <span data-yalemoji-slot className={styles.yalemoji_slot} />;
+		const openProfile = (event: React.MouseEvent) => {
+			event.stopPropagation();
+			setSelectedPerson(person);
+		};
+
+		const cardContent = layout === "classic" ? (
+			<div className={styles.info_box}>
+				<div className={styles.photo_column}>
+					<div className={styles.profile_image_frame}>{photo}</div>
+					<CardContactActions person={person} />
 				</div>
-			</>
+				<div className={styles.details}>
+					{saveButton}
+					<div className={styles.name_row}>
+						<h3 className={styles.name}>
+							<button className={styles.open_profile} onClick={openProfile}>{person.first_name} {person.last_name}</button>
+						</h3>
+					</div>
+					{detailRows}
+				</div>
+			</div>
+		) : (
+			<div className={styles.id_card}>
+				<div className={styles.id_head}>
+					{photo}
+					{saveButton}
+				</div>
+				<h3 className={styles.id_name} style={{ "--name-size": nameLayout.size } as React.CSSProperties}>
+					<button className={styles.open_profile} onClick={openProfile}>
+						<span className={styles.name_line}><span>{person.first_name}</span>{nameLayout.yalemojiLine === "first" && yalemojiSlot}</span>{" "}
+						<span className={styles.name_line}><span>{person.last_name}</span>{nameLayout.yalemojiLine === "last" && yalemojiSlot}</span>
+					</button>
+				</h3>
+				<ChipRow className={styles.id_chips}>{detailRows}</ChipRow>
+				<CardContactActions person={person} chips className={styles.id_contacts} />
+			</div>
 		);
 
 		return (
