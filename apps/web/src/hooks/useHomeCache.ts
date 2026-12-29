@@ -1,5 +1,5 @@
 import { Person } from "yalies-shared";
-import type { SearchMode } from "@/components/SearchModeToggle";
+import type { NameMode } from "@/helpers/naturalSearch";
 
 type HomeCache = {
 	people: Person[];
@@ -8,7 +8,8 @@ type HomeCache = {
 	hasHiddenBirthdays: boolean;
 	filters: Record<string, string[]>;
 	query: string;
-	searchMode: SearchMode;
+	searchMode: NameMode;
+	prompt: string;
 	currentPage: number;
 	hasReachedEnd: boolean;
 	browseSeed: number;

@@ -1,4 +1,4 @@
-import type { SearchMode } from "@/components/SearchModeToggle";
+export type SearchMode = "full_name" | "natural" | "initials";
 import { splitFilterSelections } from "./filterSelection";
 
 const COLLEGE_EXPAND: Record<string, string> = {

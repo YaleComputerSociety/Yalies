@@ -407,15 +407,17 @@ for (const [width, columns] of [[390, 1], [900, 3], [1280, 4]]) {
     }
     await birthdays.getByRole("button", { name: /Previous cards/ }).click();
     await expect(next).toBeEnabled();
-    const input = page.getByPlaceholder("Search Yalies");
+    const input = page.getByRole("searchbox", { name: "Search Yalies" });
     await input.fill("Alex");
     await input.press("Enter");
     await expect(page.getByRole("region", { name: "Class of 2029" })).toBeVisible();
     await expect(birthdays).toHaveCount(0);
+    await page.getByLabel("Directory options").click();
     const classic = page.getByRole("button", { name: "Classic", exact: true });
     await classic.click();
     await page.reload();
-    await expect(classic).toHaveAttribute("aria-pressed", "true");
+    await page.getByLabel("Directory options").click();
+    await expect(page.getByRole("button", { name: "Cards", exact: true })).toBeVisible();
   });
 }
 
@@ -432,13 +434,14 @@ test("recent search reruns the submitted text and mode", async ({ page }) => {
     return route.fulfill({ json: [] });
   });
   await page.goto(web);
+  await page.getByLabel("Directory options").click();
   await page.getByRole("button", { name: "Recent searches" }).click();
   await page.getByRole("dialog").getByRole("button", { name: /AL · Initials/ }).click();
-  await expect.poll(() => submission).toMatchObject({ submission: "AL", searchMode: "initials", page: 0 });
+  await expect.poll(() => submission).toMatchObject({ submission: "initials AL", query: "AL", searchMode: "initials", page: 0 });
   await expect(page.getByRole("dialog", { name: "Recent searches" })).toHaveCount(0);
 });
 
-test("Natural converts text to chips and card filters keep the clicked person first", async ({ page }) => {
+test("Composer decorates original text and card filters keep the clicked person first", async ({ page }) => {
   const college = "Berkeley College";
   const major = "Computer Science";
   const alex = { ...student, college, major, year: 2029 };
@@ -456,15 +459,21 @@ test("Natural converts text to chips and card filters keep the clicked person fi
     return route.fulfill({ json: body.query ? [alex] : [peer, alex] });
   });
   await page.goto(web);
-  await expect(page.getByRole("button", { name: "Natural" })).toHaveAttribute("aria-pressed", "true");
-  const input = page.getByPlaceholder("Search Yalies");
+  await expect(page.getByRole("group", { name: "Search mode" })).toHaveCount(0);
+  const input = page.getByRole("searchbox", { name: "Search Yalies" });
+  await input.fill("Girls in berekely");
+  await expect(input).toHaveText("Girls in berekely");
+  await expect(input.locator("span")).toHaveCount(1);
+  await expect(input.locator('[data-field="college"]')).toHaveText("berekely");
+  await input.fill("People not in Franklin");
+  await expect(input.locator("[data-excluded]")).toHaveText("Franklin");
   await input.fill("CS Majors in BK");
   await input.press("Enter");
   await expect.poll(() => last).toMatchObject({
     submission: "CS Majors in BK", natural: true, query: null, filters: { major: [major], college: [college] },
   });
-  await page.getByRole("button", { name: "Remove Berkeley College" }).click();
-  await input.fill("Alex");
+  await expect(input).toHaveText("CS Majors in BK");
+  await input.fill("Alex studying CS");
   await input.press("Enter");
   await expect.poll(() => last?.query).toBe("Alex");
   await page.getByRole("button", { name: "Filter by Berkeley College" }).first().click();

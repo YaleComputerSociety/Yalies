@@ -35,7 +35,7 @@ export default function Navbar({
 	const pathname = usePathname();
 	const directoryActive = pathname === "/";
 	const savedActive = pathname === "/saved";
-	const useCompactTopNav = !middleContent && pathname !== "/";
+	const useCompactTopNav = !middleContent;
 	const topNavClassName = useCompactTopNav ? `${styles.navbar_top} ${styles.navbar_top_compact}` : styles.navbar_top;
 
 	useEffect(() => setMenuOpen(false), [pathname]);

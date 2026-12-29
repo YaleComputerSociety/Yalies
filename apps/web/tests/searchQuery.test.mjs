@@ -36,7 +36,7 @@ test("only exact uppercase college codes after the first word act as filters", (
 	assert.equal(result.filterObject.college[0], "Berkeley College");
 });
 
-const { naturalSearch, addTags } = loadHelper("naturalSearch", {
+const { naturalSearch, promptForCard, addTags } = loadHelper("naturalSearch", {
 	"./cardLabels": loadHelper("cardLabels"),
 	"yalies-shared": loadHelper("../../../../packages/shared/location"),
 });
@@ -89,6 +89,13 @@ test("natural prompts, dates, negative scope and explicit names", () => {
 		["people in BK or JE not from Michigan", "", "full_name",
 			{college:["Berkeley College","Jonathan Edwards College"],exclude_address_state:["MI"]}],
 		["girls", "", "full_name", {}],
+		["No girls in Berkeley", "", "full_name", {college:["Berkeley College"]}],
+		["girls in berkeley named alice", "alice", "full_name", {college:["Berkeley College"]}],
+		["first name Alex last name Smith", "Alex Smith", "full_name", {}],
+		["Students from the UK", "", "full_name", {address_country:["United Kingdom"]}],
+		["initials JD in BK", "JD", "initials", {college:["Berkeley College"]}],
+		["JD initials in Berkeley", "JD", "initials", {college:["Berkeley College"]}],
+		["not in BK and JE", "", "full_name", {exclude_college:["Berkeley College","Jonathan Edwards College"]}],
 	]) {
 		const result = naturalSearch(input);
 		assert.equal(result.text, text, input);
@@ -96,4 +103,13 @@ test("natural prompts, dates, negative scope and explicit names", () => {
 		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), filters, input);
 		assert.ok(result.marks.every((mark, i) => mark.start >= (result.marks[i-1]?.end ?? 0) && mark.end <= input.length));
 	}
+});
+
+test("card taps keep date and exclusion context but release the name", () => {
+	const prompt = promptForCard("Alex studying CS without a YaleMoji no Mar", {field:"college", value:"Berkeley College"});
+	const result = naturalSearch(prompt);
+	assert.equal(result.text, "");
+	assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), {
+		major: ["Computer Science"], exclude_has_yalemoji: ["true"], exclude_birth_date: ["3"], college: ["Berkeley College"],
+	});
 });

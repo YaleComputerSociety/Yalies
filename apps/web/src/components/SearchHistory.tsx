@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { API } from "yalies-shared";
 import { API_URL } from "@/consts";
-import type { SearchMode } from "./SearchModeToggle";
+import type { SearchMode } from "@/helpers/searchQuery";
 import styles from "./searchhistory.module.scss";
 
 type Entry = { query: string; mode: SearchMode; at: string };
