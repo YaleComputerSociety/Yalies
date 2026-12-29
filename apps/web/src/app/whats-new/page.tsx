@@ -1,0 +1,16 @@
+import styles from "../about/about.module.scss";
+
+export default function WhatsNew() {
+	return <div id={styles.about_page}>
+		<h1>What’s new in Yalies v4</h1>
+		<h2>Browse by card</h2>
+		<p>Swipe through today’s birthdays, meet people in your residential college and
+			browse results by class year. Choose Classic on the <a href="/">homepage</a>
+			to return to the original grid.</p>
+		<h2>Make your card yours</h2>
+		<p>Visit <a href="/profile">your profile</a> to set up a YaleMoji or request a correction.</p>
+		<h2>Remember who you met</h2>
+		<p>Save people to <a href="/saved">private lists</a> and add a note to remind yourself where you met.</p>
+		<p><a href="/history">Meet the team behind Yalies</a></p>
+	</div>;
+}
