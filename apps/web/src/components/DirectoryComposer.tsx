@@ -7,7 +7,7 @@ import { acceptPrediction, editAnnotation, naturalSearch, prediction, type Annot
 import { createPortal } from "react-dom";
 import { US_STATES } from "yalies-shared";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faHouse, faCakeCandles, faGraduationCap, faBookmark, faUsers, faFaceSmile, faIdCard } from "@fortawesome/free-solid-svg-icons";
+import { faHouse, faCakeCandles, faGraduationCap, faBookmark, faUsers, faIdCard } from "@fortawesome/free-solid-svg-icons";
 import MajorIcon, { majorColor } from "./MajorIcon";
 import { usePopoverPosition } from "@/hooks/usePopoverPosition";
 import styles from "./directorycomposer.module.scss";
@@ -40,11 +40,12 @@ function filterLabel({ field, value }: Annotation) {
 
 function FilterIcon({ mark }: { mark: Annotation }) {
 	if(mark.field === "name" || mark.field === "initials") return <b aria-hidden="true">{mark.field === "name" ? "Aa" : "AA"}</b>;
+	if(mark.field === "has_yalemoji") return <i aria-hidden="true" className={styles.yalemoji} style={{ maskImage: "url(" + "/icons/yalemoji.svg" + ")" }} />;
 	if(mark.field === "major") return <MajorIcon major={mark.value} />;
 	if(mark.field === "college") return <img alt="" src={COLLEGE_SHIELDS[COLLEGE_ABBREVIATIONS[mark.value]]} />;
 	const icon = { city_state: faHouse, address_state: faHouse, address_country: faHouse, year: faGraduationCap,
 		birth_date: faCakeCandles, is_saved: faBookmark, suggested: faUsers,
-		has_yalemoji: faFaceSmile, netid: faIdCard, upi: faIdCard }[mark.field];
+		netid: faIdCard, upi: faIdCard }[mark.field];
 	return <FontAwesomeIcon icon={icon} />;
 }
 

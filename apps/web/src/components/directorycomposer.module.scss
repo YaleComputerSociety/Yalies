@@ -185,3 +185,11 @@
 .icon b { font-size: .8em; letter-spacing: -.05em; }
 .issue { margin: 6px 10px; font-size: 14px; color: var(--color-text-secondary); }
 .go:disabled { opacity: .55; cursor: default; }
+
+.yalemoji {
+	display: inline-block;
+	width: 1.1em;
+	height: 1em;
+	background: currentColor;
+	mask: center / contain no-repeat;
+}
