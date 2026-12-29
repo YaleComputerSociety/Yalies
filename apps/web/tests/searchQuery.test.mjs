@@ -36,7 +36,7 @@ test("only exact uppercase college codes after the first word act as filters", (
 	assert.equal(result.filterObject.college[0], "Berkeley College");
 });
 
-const { naturalSearch, promptForCard, addTags } = loadHelper("naturalSearch", {
+const { naturalSearch, promptForCard, addTags, acceptPrediction, prediction, editAnnotation } = loadHelper("naturalSearch", {
 	"./cardLabels": loadHelper("cardLabels"),
 	"yalies-shared": loadHelper("../../../../packages/shared/location"),
 });
@@ -112,4 +112,72 @@ test("card taps keep date and exclusion context but release the name", () => {
 	assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), {
 		major: ["Computer Science"], exclude_has_yalemoji: ["true"], exclude_birth_date: ["3"], college: ["Berkeley College"],
 	});
+});
+
+test("abbreviations resolve by context and predictions preserve the submitted meaning", () => {
+	for(const [prompt, accepted, field, value] of [
+		["td", "td college", "college", "Timothy Dwight College"],
+		["td ", "td college", "college", "Timothy Dwight College"],
+		["td init", "td initials", "initials", "td"],
+		["td initials", "td initials", "initials", "td"],
+		["T.D.", "T.D.", "initials", "T.D"],
+		["MI", "MI initials", "initials", "MI"],
+		["yav", "yav name", "name", "yav"],
+		["Holland", "Holland home country", "address_country", "Netherlands"],
+		["Holland name", "Holland name", "name", "Holland"],
+		["Michigan", "Michigan home state", "address_state", "MI"],
+		["holland mi", "holland mi hometown", "city_state", "Holland, MI"],
+		["grand rapids Michigan", "grand rapids Michigan hometown", "city_state", "Grand Rapids, MI"],
+		["New York, NY", "New York, NY hometown", "city_state", "New York, NY"],
+		["CS", "CS major", "major", "Computer Science"],
+		["CS Majors in BK", "CS Majors in BK", "college", "Berkeley College"],
+	]) {
+		assert.equal(acceptPrediction(prompt), accepted, prompt);
+		assert.equal(acceptPrediction(accepted), accepted, "idempotent " + prompt);
+		const mark = naturalSearch(accepted).marks.at(-1);
+		assert.equal(mark.field, field, prompt);
+		assert.equal(mark.value, value, prompt);
+	}
+	assert.equal(prediction("td "), "college");
+});
+
+test("cities require a state and don't consume a separate name or filter", () => {
+	for(const [prompt, name, filters] of [
+		["from Holland", "", {address_country:["Netherlands"]}],
+		["from Michigan", "", {address_state:["MI"]}],
+		["from Holland, MI in TD", "", {city_state:["Holland, MI"],college:["Timothy Dwight College"]}],
+		["Alex from Grand Rapids MI", "Alex", {city_state:["Grand Rapids, MI"]}],
+		["not from new haven ct", "", {exclude_city_state:["New Haven, CT"]}],
+		["kent county mi", "", {city_state:["Kent County, MI"]}],
+		["people from Canada", "", {address_country:["Canada"]}],
+		["not initials TD", "", {exclude_initials:["TD"]}],
+		["not named Alex Chen", "", {exclude_name:["Alex Chen"]}],
+	]) {
+		const result = naturalSearch(prompt);
+		assert.equal(result.text, name, prompt);
+		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), filters, prompt);
+	}
+});
+
+test("editing a filter preserves the remaining constraints", () => {
+	for(const [phrase, field, expected] of [
+		["td college", "college", "Timothy Dwight College"],
+		["CS majors in BK", "major", "Computer Science"],
+		["holland mi hometown", "city_state", "Holland, MI"],
+		["Holland home country", "address_country", "Netherlands"],
+		["td initials", "initials", "td"],
+		["yav name", "name", "yav"],
+		["no Mar", "birth_date", "3"],
+		["not in BK or JE", "college", "Berkeley College"],
+		["People without a yalemoji", "has_yalemoji", "true"],
+	]) {
+		const original = naturalSearch(phrase).marks;
+		const mark = original[0];
+		const flip = naturalSearch(editAnnotation(phrase, mark, "invert")).marks;
+		assert.equal(flip[0].field, field, phrase);
+		assert.equal(flip[0].value, expected, phrase);
+		assert.equal(!!flip[0].excluded, !mark.excluded, phrase);
+		assert.deepEqual(flip.slice(1).map(m => m.value), original.slice(1).map(m => m.value));
+		assert.deepEqual(naturalSearch(editAnnotation(phrase, mark, "remove")).marks.map(m => m.value), original.slice(1).map(m => m.value));
+	}
 });
