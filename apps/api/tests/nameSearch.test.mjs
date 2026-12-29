@@ -836,3 +836,33 @@ test("equivalent filter sets share activity across workers, distinct selections 
 		{ bind: { viewer }, type: QueryTypes.SELECT });
 	assert.equal(result.count, 2);
 });
+
+test("history is session-specific, encrypted, and expires from view without deleting rows", async () => {
+	const owner = "history-owner";
+	const read = async netid => {
+		let result;
+		await router.getHistory({ netid }, {
+			set(name, value) { assert.equal(name, "Cache-Control"); assert.match(value, /no-store/); },
+			json(rows) { result = rows; },
+		});
+		return result;
+	};
+	const body = { query: "HL", searchMode: "initials", submission: "HL" };
+	await people(body, owner);
+	await people(body, owner);
+	await people({ ...body, page: 1 }, owner);
+	await people(body, owner, true);
+	assert.deepEqual(await read("other-owner"), []);
+	const entries = await read(owner);
+	assert.equal(entries.length, 1);
+	assert.equal(entries[0].query, "HL");
+	assert.equal(entries[0].mode, "initials");
+	await routerSql.query("UPDATE directory_history SET searched_at = NOW() - INTERVAL '25 hours' WHERE netid = $owner",
+		{ bind: { owner } });
+	assert.deepEqual(await read(owner), []);
+	const rows = await routerSql.query("SELECT term FROM directory_history WHERE netid = $owner",
+		{ type: QueryTypes.SELECT, bind: { owner } });
+	assert.equal(rows.length, 2);
+	assert.notEqual(rows[0].term, rows[1].term);
+	assert.ok(rows.every(row => row.term.startsWith("v1:")));
+});

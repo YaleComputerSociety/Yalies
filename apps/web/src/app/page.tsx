@@ -9,6 +9,7 @@ import { NavbarContent, useSession } from "@/components/NavigationShell";
 import Filters from "@/components/Filters";
 import AddAllToListButton from "@/components/AddAllToListButton";
 import Splash from "@/components/Splash";
+import SearchHistory from "@/components/SearchHistory";
 import Searchbar from "@/components/Searchbar";
 import SearchModeToggle, { type SearchMode } from "@/components/SearchModeToggle";
 import CollegeDeck from "@/components/CollegeDeck";
@@ -91,6 +92,7 @@ export default function HomePage() {
 	const filterDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const restoredFromCache = useRef(!!homeCache);
 	const activeSearchRequest = useRef<AbortController | null>(null);
+	const pendingSubmission = useRef<string | null>(null);
 	const searchRequestVersion = useRef(0);
 	const birthdayRequestVersion = useRef(0);
 	const previousViewerMissingYaleMoji = useRef(viewerMissingYaleMoji);
@@ -158,6 +160,8 @@ export default function HomePage() {
 
 		setIsSearching(true);
 		setSearchError(null);
+		const submission = currentPage === 0 && pendingSubmission.current === query ? query.trim() : "";
+		pendingSubmission.current = null;
 		const yalemojiBrowse = query.length === 0 && queryActual.length === 0 && filtersAreDefaultBrowse(filters);
 
 		try {
@@ -168,6 +172,7 @@ export default function HomePage() {
 					"Content-Type": "application/json",
 				},
 				body: JSON.stringify({
+					...(submission && { submission }),
 					query: queryActual.length > 0 ? queryActual : null,
 					searchMode: resolvedSearchMode,
 					filters: filterObject,
@@ -365,7 +370,10 @@ export default function HomePage() {
 		setSearchboxText(e.target.value);
 	};
 
-	const onSubmit = () => {
+	const runSearch = (text: string, mode: SearchMode) => {
+		pendingSubmission.current = text;
+		setSearchboxText(text);
+		setSearchMode(mode);
 		setIsSearching(true);
 		activeSearchRequest.current?.abort();
 		searchRequestVersion.current++;
@@ -373,7 +381,7 @@ export default function HomePage() {
 		setHasReachedEnd(false);
 		setCurrentPage(0);
 		setBrowseSeed(getRandomBrowseSeed());
-		setQuery(searchboxText);
+		setQuery(text);
 	}
 
 	const onSearchModeChange = (mode: SearchMode) => {
@@ -432,7 +440,7 @@ export default function HomePage() {
 				setCurrentPage(0);
 				setBrowseSeed(getRandomBrowseSeed());
 			}}
-			onSubmit={onSubmit}
+			onSubmit={() => runSearch(searchboxText, searchMode)}
 			wrapperClassName={wrapperClassName}
 		/>
 	);
@@ -549,7 +557,10 @@ export default function HomePage() {
 				</div>
 			)}
 			<div className={styles.view_bar}>
-				<a href="/whats-new">What’s new</a>
+				<nav>
+					{netid && <SearchHistory key={netid} repeat={runSearch} />}
+					<a href="/whats-new">What’s new</a>
+				</nav>
 				<div role="group" aria-label="Directory layout">
 					<button aria-pressed={cards} onClick={() => chooseView(true)}>Cards</button>
 					<button aria-pressed={!cards} onClick={() => chooseView(false)}>Classic</button>

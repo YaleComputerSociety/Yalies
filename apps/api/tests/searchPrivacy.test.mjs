@@ -19,3 +19,13 @@ test("search envelopes use fresh nonces and separate stable per-key request iden
   assert.notEqual(keys.requestHash(term), searchKeys(randomBytes(32).toString("hex")).requestHash(term));
   assert.throws(() => searchKeys("short"));
 });
+
+test("history terms are authenticated for one account only", () => {
+  const keys = searchKeys(randomBytes(32).toString("hex"));
+  const term = keys.seal("Alex BK", "viewer");
+  assert.equal(keys.openHistory(term, "viewer"), "Alex BK");
+  assert.equal(keys.openHistory(term, "other"), null);
+  assert.equal(keys.openHistory("legacy", "viewer"), null);
+  assert.equal(keys.openHistory(keys.seal("Alex"), "viewer"), null);
+  assert.equal(keys.openHistory(term.slice(0, -5), "viewer"), null);
+});

@@ -407,3 +407,22 @@ for (const [width, columns] of [[390, 1], [900, 3], [1280, 4]]) {
     await expect(classic).toHaveAttribute("aria-pressed", "true");
   });
 }
+
+test("recent search reruns the submitted text and mode", async ({ page }) => {
+  let submission;
+  await intercept(page, {
+    ...profileResponses,
+    [API.filters]: { school: ["Yale College"], year: [], college: [], major: [] },
+    [API.peopleHistory]: [{ query: "AL", mode: "initials", at: new Date().toISOString() }],
+  }, (route, path) => {
+    if (path !== API.people) return route.abort();
+    const body = route.request().postDataJSON();
+    if (body.submission) submission = body;
+    return route.fulfill({ json: [] });
+  });
+  await page.goto(web);
+  await page.getByRole("button", { name: "Recent searches" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /AL · Initials/ }).click();
+  await expect.poll(() => submission).toMatchObject({ submission: "AL", searchMode: "initials", page: 0 });
+  await expect(page.getByRole("dialog", { name: "Recent searches" })).toHaveCount(0);
+});

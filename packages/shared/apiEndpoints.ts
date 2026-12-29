@@ -9,6 +9,7 @@ export const API = {
 
 	people: `${API_PREFIX}/people`,
 	peopleListMatches: `${API_PREFIX}/people/list-matches`,
+	peopleHistory: `${API_PREFIX}/people/history`,
 	peopleSuggest: `${API_PREFIX}/people/suggest`,
 
 	filters: `${API_PREFIX}/filters`,

@@ -234,8 +234,31 @@ export default class PeopleRouter {
 		const router = express.Router();
 		router.post("/", CAS.requireAuthentication, asyncRoute((req, res) => this.getPeople(req, res)));
 		router.post("/list-matches", CAS.requireAuthenticationSessionOnly, asyncRoute((req, res) => this.getPeople(req, res, true)));
+		router.get("/history", CAS.requireAuthenticationSessionOnly, asyncRoute(this.getHistory));
 		router.get("/suggest", CAS.requireAuthentication, asyncRoute(this.getSuggestions));
 		return router;
+	};
+
+	getHistory = async (req: Request, res: Response) => {
+		res.set("Cache-Control", "private, no-store");
+		const owner = req.netid!;
+		const rows = await DirectoryPerson.sequelize!.query<{ term: string; initials: boolean; searched_at: Date }>(
+			`SELECT term, initials, searched_at FROM directory_history
+			 WHERE netid = $owner AND searched_at > NOW() - INTERVAL '24 hours'
+			 ORDER BY searched_at DESC`,
+			{ bind: { owner }, type: QueryTypes.SELECT },
+		);
+		const keys = searchKeys();
+		const seen = new Set<string>();
+		const history = [];
+		for(const row of rows) {
+			const query = keys.openHistory(row.term, owner);
+			const id = row.initials + ":" + query;
+			if(!query || seen.has(id)) continue;
+			seen.add(id);
+			history.push({ query, mode: row.initials ? "initials" : "full_name", at: row.searched_at });
+		}
+		res.json(history);
 	};
 
 	constructInitialsQuery = (initials: string) => {
@@ -363,6 +386,19 @@ export default class PeopleRouter {
 
 		// Private saves are available only to the login session, not directory API keys.
 		const savedOwnerNetid = !req.headers.authorization && req.isAuthenticated() ? req.netid : undefined;
+		const submission = req.body.submission;
+		if(savedOwnerNetid && !listMatches && page === 0 && typeof submission === "string"
+			&& submission.trim() && submission.length <= 200) {
+			try {
+				await DirectoryPerson.sequelize!.query(
+					"INSERT INTO directory_history (netid, term, initials) VALUES ($owner, $term, $initials)",
+					{ bind: { owner: savedOwnerNetid, term: searchKeys().seal(submission.trim(), savedOwnerNetid),
+						initials: searchMode === "initials" } },
+				);
+			} catch {
+				console.error("Could not save private search history");
+			}
+		}
 		const cacheKey = getCacheKey(req.netid, `${searchMode}:${query}`, filtersRaw, excludedFilters, page, pageSize,
 			randomSeed, yalemojiBrowse, restrictBirthdays, savedOwnerNetid);
 		const revision = await this.readRevision();
