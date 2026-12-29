@@ -47,9 +47,9 @@ function mergeResults(previous: Person[], batch: Person[]) {
 export default function HomePage() {
 	const { isAuthenticated, setAuthenticated, viewerMissingYaleMoji, netid } = useSession();
 	const homeCache = getHomeCache();
-	const [cards, setCards] = useState(true);
+	const [cards, setCards] = useState(false);
 	useEffect(() => {
-		try { setCards(localStorage.getItem("yalies-view") !== "classic"); } catch { /* Storage disabled */ }
+		try { setCards(localStorage.getItem("yalies-view") === "cards"); } catch { /* Storage disabled */ }
 	}, []);
 	function chooseView(next: boolean) {
 		setCards(next);

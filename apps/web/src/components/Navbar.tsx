@@ -52,6 +52,7 @@ export default function Navbar({
 		setTheme(nextTheme);
 	};
 
+	const showFeelingLucky = false;
 	return (
 		<nav id={styles.navbar}>
 			<div className={topNavClassName}>
@@ -60,7 +61,7 @@ export default function Navbar({
 						<Image width={46} height={46} src="/logo.svg" alt="Yalies logo" />
 						<h2>Yalies</h2>
 					</Link>
-					{onFeelingLucky && (
+					{showFeelingLucky && onFeelingLucky && (
 						<button
 							type="button"
 							className={styles.random_button}

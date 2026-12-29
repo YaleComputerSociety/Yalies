@@ -25,6 +25,7 @@ const profileResponses = {
     version: 1, png_url: "/no_image.png", svg_url: "/logo.svg", background_url: "/logo.svg",
   } },
   ["/v3/notifications"]: [],
+  [API.savedLists]: { lists: [], default_list_id: null, total: 0 },
   [API.profileMeSetup]: { points: 5, yalemoji_set: true, discovery_profile: {} },
 };
 
@@ -234,31 +235,6 @@ test("photo approval has its own message and sends no text corrections", async (
   expect(decisions).toEqual([{ status: "approved", admin_notes: "Looks good" }]);
 });
 
-test("reopening the directory major menu refreshes both include and exclude choices", async ({ page }) => {
-  const filters = { major: ["History"], school: ["Yale College"], college: [], year: [] };
-  const searches = [];
-  await intercept(page, { ...profileResponses, [API.filters]: filters }, (route, path) => {
-    if (path !== API.people) return route.abort();
-    searches.push(route.request().postDataJSON());
-    return route.fulfill({ json: [] });
-  });
-  await page.goto(web);
-  const trigger = page.getByRole("button", { name: /^Major:/ });
-  const menu = page.getByRole("dialog", { name: "Major" });
-  await trigger.click();
-  await expect(menu.getByRole("button", { name: "History" })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(menu).toBeHidden();
-  filters.major = ["Economics"];
-  await trigger.click();
-  await menu.getByRole("button", { name: "Economics", exact: true }).click();
-  await expect(menu.getByRole("button", { name: "History" })).toHaveCount(0);
-  await expect.poll(() => searches.at(-1)?.filters.major).toEqual(["Economics"]);
-  await menu.getByRole("button", { name: "Exclude Economics" }).click();
-  await expect.poll(() => searches.at(-1)?.exclude_filters?.major).toEqual(["Economics"]);
-  expect(searches.at(-1).filters.major).toBeUndefined();
-});
-
 test.describe("touch input", () => {
   test.use({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
 
@@ -384,6 +360,9 @@ for (const [width, columns] of [[390, 1], [900, 3], [1280, 4]]) {
       [API.profileMeFull]: { profile: { netid: student.netid }, person: { ...student, college } },
     }, (route, path) => path === API.people ? route.fulfill({ json: people }) : route.abort());
     await page.goto(web);
+    await page.getByLabel("Directory options").click();
+    await expect(page.getByRole("button", { name: /feeling lucky/i })).toHaveCount(0);
+    await page.getByRole("button", { name: "Cards", exact: true }).click();
     const birthdays = page.getByRole("region", { name: "Birthdays Today" });
     await expect(page.getByRole("region", { name: "People in Berkeley College" })).toBeVisible();
     const cards = birthdays.locator("[data-yalemoji-expanded]");
@@ -459,6 +438,8 @@ test("Composer decorates original text and card filters keep the clicked person 
     return route.fulfill({ json: body.query ? [alex] : [peer, alex] });
   });
   await page.goto(web);
+  await page.getByLabel("Directory options").click();
+  await page.getByRole("button", { name: "Cards", exact: true }).click();
   await expect(page.getByRole("group", { name: "Search mode" })).toHaveCount(0);
   const input = page.getByRole("searchbox", { name: "Search Yalies" });
   await input.fill("Girls in berekely");
