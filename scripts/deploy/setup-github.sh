@@ -16,13 +16,16 @@ gcloud services enable sts.googleapis.com iamcredentials.googleapis.com
 
 gcloud iam service-accounts describe "$DEPLOYER" >/dev/null 2>&1 ||
   gcloud iam service-accounts create github-deploy --display-name='GitHub Actions production deploy'
-# New service accounts can take a few seconds to become visible to IAM.
-for attempt in {1..12}; do
-  gcloud iam service-accounts describe "$DEPLOYER" >/dev/null 2>&1 && break
-  sleep 5
-done
+# IAM can take a minute to recognize a new service account or pool.
+retry() {
+  for attempt in {1..12}; do
+    "$@" >/dev/null && return
+    sleep 10
+  done
+  return 1
+}
 for role in run.admin cloudfunctions.admin firebasehosting.admin firebase.viewer serviceusage.serviceUsageConsumer; do
-  gcloud projects add-iam-policy-binding yalies --member="serviceAccount:$DEPLOYER" --role="roles/$role" --condition=None >/dev/null
+  retry gcloud projects add-iam-policy-binding yalies --member="serviceAccount:$DEPLOYER" --role="roles/$role" --condition=None
 done
 gcloud artifacts repositories add-iam-policy-binding cloud-run-source-deploy --location=us-central1 \
   --member="serviceAccount:$DEPLOYER" --role=roles/artifactregistry.writer >/dev/null
@@ -40,8 +43,8 @@ gcloud iam workload-identity-pools providers "$ACTION" "$PROVIDER" --workload-id
   --issuer-uri=https://token.actions.githubusercontent.com \
   --attribute-mapping='google.subject=assertion.sub,attribute.repository_id=assertion.repository_id' \
   --attribute-condition="$CONDITION"
-gcloud iam service-accounts add-iam-policy-binding "$DEPLOYER" --role=roles/iam.workloadIdentityUser \
-  --member="principalSet://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/$POOL/attribute.repository_id/$REPO_ID" >/dev/null
+retry gcloud iam service-accounts add-iam-policy-binding "$DEPLOYER" --role=roles/iam.workloadIdentityUser \
+  --member="principalSet://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/$POOL/attribute.repository_id/$REPO_ID"
 
 # Persistent search encryption key. Never replaced once it exists.
 gcloud secrets describe "$SECRET" >/dev/null 2>&1 ||
