@@ -75,7 +75,7 @@ export default function PeopleGrid({
 
 		const detailRows = [
 			collegeYearText && (
-				<div key="college_year" className={styles.row}>
+				<div key="college_year" data-chip="college_year" className={styles.row}>
 					{hasCollegeShield ? (
 						<CollegeIcon collegeCode={person.college_code as keyof typeof COLLEGE_SHIELDS} />
 					) : person.year ? (
@@ -85,15 +85,15 @@ export default function PeopleGrid({
 				</div>
 			),
 			person.major && person.major.trim().toLowerCase() !== "undeclared" && (
-				<div key="major" className={styles.row}>
+				<div key="major" data-chip="major" className={styles.row}>
 					<MajorIcon major={person.major} />
 					<span title={person.major}>{formatCardMajor(person.major)}</span>
 				</div>
 			),
 			hometownText && (
-				<div key="hometown" className={styles.row}>
+				<div key="hometown" data-chip="hometown" className={styles.row}>
 					<FontAwesomeIcon icon={faHouse} />
-					<span>{hometownText}</span>
+					<span title={hometownText}>{hometownText}</span>
 				</div>
 			),
 			<BirthdayChip key="birthday" person={person} />,

@@ -910,23 +910,34 @@
 
 		.info_box {
 			display: block;
-			padding: 6cqw 7cqw;
+			padding: 6cqw;
 			.photo_column {
-				width: 54cqw;
-				margin: 0 auto;
+				width: 52cqw;
+				margin: 0;
+				> :nth-child(2) {
+					position: absolute;
+					width: 34cqw;
+					right: 4cqw;
+					top: 54cqw;
+					margin: 0;
+				}
 			}
 			.profile_image_frame {
-				height: 66cqw;
+				height: 61cqw;
 				border-radius: 5cqw;
 				background: shared.$muted-color;
 			}
 			.details {
 				padding-top: 5cqw;
-				.save_to_list { position: absolute; right: 4cqw; top: 5cqw; }
-				.name_row { margin-bottom: 3cqw; }
+				display: flex;
+				flex-direction: column;
+				align-items: flex-start;
+				gap: 2cqw;
+				.save_to_list { position: absolute; right: 6cqw; top: 6cqw; margin: 0; }
+				.name_row { margin: 0 0 1cqw; max-width: 100%; }
 				.name {
-					font-size: clamp(16px, 7.4cqw, 22px);
-					line-height: 1.2;
+					font-size: clamp(16px, 7.3cqw, 22px);
+					line-height: 1.16;
 					.open_profile {
 						display: -webkit-box;
 						-webkit-line-clamp: 2;
@@ -935,20 +946,41 @@
 					}
 				}
 				.row {
-					font-size: clamp(12px, 5.2cqw, 15px);
-					line-height: 1.28;
-					max-width: 69cqw;
+					box-sizing: border-box;
+					font-size: clamp(12px, 5cqw, 15px);
+					font-weight: 500;
+					line-height: 1.24;
+					max-width: 100%;
+					gap: 2.2cqw;
+					padding: 1.45cqw 3.5cqw;
+					border-radius: 999px;
 					span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+					svg { color: inherit; opacity: .85; }
+					&[data-chip] {
+						color: var(--ink);
+						background: color-mix(in srgb, var(--ink) 10%, shared.$card-background-color);
+					}
+					&[data-chip="college_year"] { --ink: #185594; }
+					&[data-chip="major"] { --ink: #6943a0; }
+					&[data-chip="hometown"] { --ink: #146850; }
+					:global([data-theme="dark"]) & {
+						&[data-chip="college_year"] { --ink: #90c8ff; }
+						&[data-chip="major"] { --ink: #d0afff; }
+						&[data-chip="hometown"] { --ink: #80dfc3; }
+					}
 				}
-				.row + .row { margin-top: 2cqw; }
+				.row + .row { margin-top: 0; }
 			}
 		}
-		&[data-yalemoji-expanded="false"] .yalemoji_button {
-			--badge-size: 22cqw;
-			width: 23cqw;
-			height: 23cqw;
-			right: 2cqw;
-			bottom: 3cqw;
+		&[data-yalemoji-expanded="false"] {
+			.yalemoji_button, .yalemoji_default_button {
+				--badge-size: 27cqw;
+				width: 29cqw;
+				height: 29cqw;
+				right: 6cqw;
+				bottom: calc(100% - 53cqw);
+			}
+			.yalemoji_tooltip { right: 36cqw; bottom: calc(100% - 39cqw); }
 		}
 	}
 }
