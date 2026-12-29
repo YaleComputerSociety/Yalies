@@ -68,7 +68,7 @@ export default function AboutPage() {
 					<div className={styles.team_grid}>
 						<TeamMember
 							name="Yavin Fickel"
-							role="Yalies Lead"
+							role="Yalies Lead, Creator of Yalies v4"
 							image="/team/yavin_fickel.jpg"
 							linkedin="https://linkedin.com/in/yavin"
 						/>
