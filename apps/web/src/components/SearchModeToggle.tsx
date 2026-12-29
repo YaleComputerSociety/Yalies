@@ -1,6 +1,6 @@
 import styles from "./searchmodetoggle.module.scss";
 
-export type SearchMode = "full_name" | "initials";
+export type SearchMode = "full_name" | "natural" | "initials";
 
 export default function SearchModeToggle({ value, onChange }: {
 	value: SearchMode;
@@ -9,8 +9,9 @@ export default function SearchModeToggle({ value, onChange }: {
 	return (
 		<div className={styles.toggle} role="group" aria-label="Search mode">
 			{([
-				["full_name", "By Name"],
-				["initials", "By Initials"],
+				["full_name", "Name"],
+				["natural", "Natural"],
+				["initials", "Initials"],
 			] as const).map(([mode, label]) => (
 				<button
 					key={mode}

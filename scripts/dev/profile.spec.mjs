@@ -437,3 +437,38 @@ test("recent search reruns the submitted text and mode", async ({ page }) => {
   await expect.poll(() => submission).toMatchObject({ submission: "AL", searchMode: "initials", page: 0 });
   await expect(page.getByRole("dialog", { name: "Recent searches" })).toHaveCount(0);
 });
+
+test("Natural converts text to chips and card filters keep the clicked person first", async ({ page }) => {
+  const college = "Berkeley College";
+  const major = "Computer Science";
+  const alex = { ...student, college, major, year: 2029 };
+  const peer = { ...alex, first_name: "Sam", netid: "demo2" };
+  let last;
+  await intercept(page, {
+    ...profileResponses,
+    [API.filters]: { school: ["Yale College"], year: [2029], college: [college], major: [major] },
+  }, (route, path) => {
+    if (path === API.peopleListMatches) return route.fulfill({ json: { netids: [], count: 0 } });
+    if (path !== API.people) return route.abort();
+    const body = route.request().postDataJSON();
+    if (body.filters?.birth_month) return route.fulfill({ json: [] });
+    last = body;
+    return route.fulfill({ json: body.query ? [alex] : [peer, alex] });
+  });
+  await page.goto(web);
+  await expect(page.getByRole("button", { name: "Natural" })).toHaveAttribute("aria-pressed", "true");
+  const input = page.getByPlaceholder("Search Yalies");
+  await input.fill("CS Majors in BK");
+  await input.press("Enter");
+  await expect.poll(() => last).toMatchObject({
+    submission: "CS Majors in BK", natural: true, query: null, filters: { major: [major], college: [college] },
+  });
+  await page.getByRole("button", { name: "Remove Berkeley College" }).click();
+  await input.fill("Alex");
+  await input.press("Enter");
+  await expect.poll(() => last?.query).toBe("Alex");
+  await page.getByRole("button", { name: "Filter by Berkeley College" }).first().click();
+  await expect.poll(() => last).toMatchObject({ query: null, filters: { major: [major], college: [college] } });
+  const matches = page.getByRole("region", { name: "Similar people" });
+  await expect(matches.getByRole("heading", { level: 3 })).toHaveText(["Alex Lee", "Sam Lee"]);
+});

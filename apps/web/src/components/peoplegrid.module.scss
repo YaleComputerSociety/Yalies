@@ -1018,3 +1018,16 @@
 		}
 	}
 }
+
+.people_grid .person .info_box .details button.row[data-chip] {
+	font-family: inherit;
+	cursor: pointer;
+	text-align: left;
+	border: 0;
+	&:hover, &:focus-visible { text-decoration: underline; }
+}
+.people_grid:not(.portrait) .person .info_box .details button.row[data-chip] {
+	background: none;
+	padding: 0;
+	max-width: 100%;
+}

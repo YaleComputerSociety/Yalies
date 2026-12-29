@@ -3,6 +3,10 @@ import styles from "../about/about.module.scss";
 export default function WhatsNew() {
 	return <div id={styles.about_page}>
 		<h1>What’s new in Yalies v4</h1>
+		<h2>Search in your own words</h2>
+		<p>Try <strong>CS majors in BK</strong> in Natural mode. Press Enter to apply the
+			Computer Science and Berkeley College filters. Tap a college, major or location
+			on someone’s card to keep them first while you explore other matches.</p>
 		<h2>Browse by card</h2>
 		<p>Swipe through today’s birthdays, meet people in your residential college and
 			browse results by class year. Choose Classic on the <a href="/">homepage</a>

@@ -2,7 +2,8 @@
 import { API_URL } from "@/consts";
 import { parseSearch } from "@/helpers/searchQuery";
 import Notifications from "@/components/Notifications";
-import PeopleGrid from "@/components/PeopleGrid";
+import { naturalSearch, addTags, type SearchTag } from "@/helpers/naturalSearch";
+import PeopleGrid, { CardFilterContext } from "@/components/PeopleGrid";
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { Person, API, MAX_FILTER_LIST_MATCHES, YALE_COLLEGE } from "yalies-shared";
 import { NavbarContent, useSession } from "@/components/NavigationShell";
@@ -81,7 +82,7 @@ export default function HomePage() {
 
 	const [searchboxText, setSearchboxText] = useState(homeCache?.query ?? "");
 	const [query, setQuery] = useState(homeCache?.query ?? "");
-	const [searchMode, setSearchMode] = useState<SearchMode>(homeCache?.searchMode ?? "full_name");
+	const [searchMode, setSearchMode] = useState<SearchMode>(homeCache?.searchMode ?? "natural");
 	const [isSearching, setIsSearching] = useState(!homeCache);
 	const [searchError, setSearchError] = useState<string | null>(null);
 	const [luckyPerson, setLuckyPerson] = useState<Person | null>(null);
@@ -93,7 +94,10 @@ export default function HomePage() {
 	const filterDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const restoredFromCache = useRef(!!homeCache);
 	const activeSearchRequest = useRef<AbortController | null>(null);
-	const pendingSubmission = useRef<string | null>(null);
+	const [pinned, setPinned] = useState<Person | null>(null);
+	const pendingSubmission = useRef<{ text: string; query: string } | null>(null);
+	const draft = useMemo(() => searchMode === "natural" && searchboxText !== query
+		? naturalSearch(searchboxText).tags : [], [searchMode, searchboxText, query]);
 	const searchRequestVersion = useRef(0);
 	const birthdayRequestVersion = useRef(0);
 	const previousViewerMissingYaleMoji = useRef(viewerMissingYaleMoji);
@@ -164,7 +168,7 @@ export default function HomePage() {
 
 		setIsSearching(true);
 		setSearchError(null);
-		const submission = currentPage === 0 && pendingSubmission.current === query ? query.trim() : "";
+		const submission = currentPage === 0 && pendingSubmission.current?.query === query ? pendingSubmission.current.text.trim() : "";
 		pendingSubmission.current = null;
 		const yalemojiBrowse = query.length === 0 && queryActual.length === 0 && filtersAreDefaultBrowse(filters);
 
@@ -176,7 +180,7 @@ export default function HomePage() {
 					"Content-Type": "application/json",
 				},
 				body: JSON.stringify({
-					...(submission && { submission }),
+					...(submission && { submission, natural: searchMode === "natural" }),
 					query: queryActual.length > 0 ? queryActual : null,
 					searchMode: resolvedSearchMode,
 					filters: filterObject,
@@ -375,8 +379,11 @@ export default function HomePage() {
 	};
 
 	const runSearch = (text: string, mode: SearchMode) => {
-		pendingSubmission.current = text;
-		setSearchboxText(text);
+		const parsed = mode === "natural" ? naturalSearch(text) : { text, tags: [] };
+		pendingSubmission.current = { text, query: parsed.text };
+		setPinned(null);
+		if(parsed.tags.length) setFilters(previous => addTags(previous ?? DEFAULT_FILTERS, parsed.tags));
+		setSearchboxText(parsed.text);
 		setSearchMode(mode);
 		setIsSearching(true);
 		activeSearchRequest.current?.abort();
@@ -385,11 +392,13 @@ export default function HomePage() {
 		setHasReachedEnd(false);
 		setCurrentPage(0);
 		setBrowseSeed(getRandomBrowseSeed());
-		setQuery(text);
+		setQuery(parsed.text);
 	}
 
 	const onSearchModeChange = (mode: SearchMode) => {
 		if (mode === searchMode) return;
+		setPinned(null);
+		pendingSubmission.current = null;
 		setIsSearching(true);
 		invalidateHomeCache();
 		activeSearchRequest.current?.abort();
@@ -410,6 +419,8 @@ export default function HomePage() {
 	};
 
 	const setFilterValues = (updates: Record<string, string[]>) => {
+		setPinned(null);
+		pendingSubmission.current = null;
 		setIsSearching(true);
 		activeSearchRequest.current?.abort();
 		searchRequestVersion.current++;
@@ -420,6 +431,19 @@ export default function HomePage() {
 		setFilters((previous) => ({ ...previous, ...updates }));
 	};
 	const setFilterValue = (key: string, newValue: string[]) => setFilterValues({ [key]: newValue });
+
+	const filterFromCard = (person: Person, tag: SearchTag) => {
+		setFilterValues(addTags(filters ?? DEFAULT_FILTERS, [tag]));
+		setPinned(person);
+		setSearchMode("natural");
+		setSearchboxText("");
+		setQuery("");
+		window.scrollTo({ top: 0, behavior: "instant" });
+	};
+	const visiblePeople = pinned ? [pinned, ...people.filter(person => pinned.netid
+		? person.netid !== pinned.netid : pinned.upi == null || person.upi !== pinned.upi)] : people;
+	const chipFields = ["college", "year", "major", "address_state", "address_country"];
+	const activeChips = chipFields.flatMap(field => (filters?.[field] ?? []).map(value => ({ field, value })));
 
 	const renderSearchbar = (wrapperClassName?: string) => (
 		<Searchbar
@@ -450,6 +474,8 @@ export default function HomePage() {
 	);
 
 	const reset = () => {
+		setPinned(null);
+		pendingSubmission.current = null;
 		setIsSearching(true);
 		activeSearchRequest.current?.abort();
 		searchRequestVersion.current++;
@@ -560,6 +586,16 @@ export default function HomePage() {
 					{searchError}
 				</div>
 			)}
+			{(activeChips.length > 0 || draft.length > 0) && (
+				<div className={styles.search_chips} aria-label="Search filters">
+					{activeChips.map(({ field, value }) => <button key={field + value} data-field={field}
+						aria-label={`Remove ${value}`} onClick={() => setFilterValue(field,
+							(filters?.[field] ?? []).filter(item => item !== value))}>{value} ×</button>)}
+					{draft.filter(tag => !filters?.[tag.field]?.includes(tag.value)).map(({ field, value }) =>
+						<span key={field + value} data-field={field}>{value}</span>)}
+					{pinned && <button onClick={() => setPinned(null)}>Unpin {pinned.first_name} ×</button>}
+				</div>
+			)}
 			<div className={styles.view_bar}>
 				<nav>
 					{netid && <SearchHistory key={netid} repeat={runSearch} />}
@@ -570,20 +606,23 @@ export default function HomePage() {
 					<button aria-pressed={!cards} onClick={() => chooseView(false)}>Classic</button>
 				</div>
 			</div>
-			{showBirthdays && <BirthdaySection
-				cards={cards}
-				people={visibleBirthdays}
-				hasHiddenPeople={hasHiddenBirthdays}
-			/>}
-			{cards && browsing && netid && <CollegeDeck key={netid} netid={netid} seed={birthdaySeed} />}
-			<PeopleGrid
-				layout={!cards ? "classic" : !browsing ? "years" : stacked ? "deck" : "portrait"}
-				people={people}
-				loadMoreFunction={getPeople}
-				hasReachedEnd={hasReachedEnd}
-				isSearching={isSearching}
-				sectionTitle={browsing ? "Across Yale" : undefined}
-			/>
+			<CardFilterContext.Provider value={filterFromCard}>
+				{showBirthdays && <BirthdaySection
+					cards={cards}
+					people={visibleBirthdays}
+					hasHiddenPeople={hasHiddenBirthdays}
+				/>}
+				{cards && browsing && netid && <CollegeDeck key={netid} netid={netid} seed={birthdaySeed} />}
+				<PeopleGrid
+					key={pinned?.netid ?? "directory"}
+					layout={!cards ? "classic" : pinned ? "deck" : !browsing ? "years" : stacked ? "deck" : "portrait"}
+					people={visiblePeople}
+					loadMoreFunction={getPeople}
+					hasReachedEnd={hasReachedEnd}
+					isSearching={isSearching}
+					sectionTitle={pinned ? "Similar people" : browsing ? "Across Yale" : undefined}
+				/>
+			</CardFilterContext.Provider>
 			{luckyPerson && (
 				<PersonModal
 					person={luckyPerson}

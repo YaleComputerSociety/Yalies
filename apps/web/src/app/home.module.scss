@@ -260,3 +260,26 @@
 		}
 	}
 }
+
+.search_chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 7px;
+	width: min(1080px, 100% - 32px);
+	margin: 16px auto 0;
+	button, span {
+		--ink: var(--color-primary);
+		border-radius: 99px;
+		font: inherit;
+		font-size: 13px;
+		font-weight: 600;
+		color: var(--ink);
+		background: color-mix(in srgb, var(--ink) 10%, var(--color-surface));
+		border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
+		padding: 7px 12px;
+	}
+	[data-field="major"] { --ink: var(--major-dna); }
+	[data-field^="address"] { --ink: var(--major-tree, var(--major-green)); }
+	button { cursor: pointer; }
+	span { border-style: dashed; }
+}

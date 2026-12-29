@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ResultPerson } from "@/helpers/yalemojiOrdering";
 import { Person, formatHometown } from "yalies-shared";
 import styles from "./peoplegrid.module.scss";
@@ -14,7 +14,10 @@ import { COLLEGE_SHIELDS } from "@/consts";
 import SaveToListButton from "./SaveToListButton";
 import { getSavedEntry, useSavedLists } from "@/hooks/useSavedLists";
 import { formatCardCollegeYear, formatCardMajor } from "@/helpers/cardLabels";
+import type { SearchTag } from "@/helpers/naturalSearch";
 import MajorIcon from "./MajorIcon";
+
+export const CardFilterContext = createContext<((person: Person, tag: SearchTag) => void) | null>(null);
 
 function CollegeIcon({ collegeCode }: { collegeCode: string }) {
 	const shield = COLLEGE_SHIELDS[collegeCode];
@@ -56,6 +59,7 @@ export default function PeopleGrid({
 	emptyMessage?: string;
 }) {
 	const [selectedPerson, setSelectedPerson] = useState<Person | null>(null);
+	const filterBy = useContext(CardFilterContext);
 	const savedLists = useSavedLists();
 	const loadMoreTarget = useRef<HTMLDivElement>(null);
 	useEffect(() => {
@@ -73,29 +77,27 @@ export default function PeopleGrid({
 		const collegeYearText = formatCardCollegeYear(person);
 		const hometownText = formatHometown(person);
 
+		const chip = (kind: string, label: string, tag: SearchTag | null, icon: React.ReactNode) => {
+			if(!label) return null;
+			const content = <>{icon}<span title={label}>{label}</span></>;
+			if(!filterBy || !tag) return <div key={kind} data-chip={kind} className={styles.row}>{content}</div>;
+			return <button type="button" key={kind} data-chip={kind} className={styles.row}
+				title={`Filter by ${tag.value}`} aria-label={`Filter by ${tag.value}`} onClick={event => {
+					event.stopPropagation();
+					filterBy(person, tag);
+				}}>{content}</button>;
+		};
 		const detailRows = [
-			collegeYearText && (
-				<div key="college_year" data-chip="college_year" className={styles.row}>
-					{hasCollegeShield ? (
-						<CollegeIcon collegeCode={person.college_code as keyof typeof COLLEGE_SHIELDS} />
-					) : person.year ? (
-						<FontAwesomeIcon icon={faGraduationCap} />
-					) : null}
-					<span title={person.college}>{collegeYearText}</span>
-				</div>
-			),
-			person.major && person.major.trim().toLowerCase() !== "undeclared" && (
-				<div key="major" data-chip="major" className={styles.row}>
-					<MajorIcon major={person.major} />
-					<span title={person.major}>{formatCardMajor(person.major)}</span>
-				</div>
-			),
-			hometownText && (
-				<div key="hometown" data-chip="hometown" className={styles.row}>
-					<FontAwesomeIcon icon={faHouse} />
-					<span title={hometownText}>{hometownText}</span>
-				</div>
-			),
+			chip("college_year", collegeYearText, person.college ? { field: "college", value: person.college }
+				: person.year ? { field: "year", value: String(person.year) } : null,
+			hasCollegeShield ? <CollegeIcon collegeCode={person.college_code!} />
+				: person.year ? <FontAwesomeIcon icon={faGraduationCap} /> : null),
+			person.major && person.major.trim().toLowerCase() !== "undeclared" &&
+				chip("major", formatCardMajor(person.major), { field: "major", value: person.major },
+					<MajorIcon major={person.major} />),
+			chip("hometown", hometownText, person.address_state ? { field: "address_state", value: person.address_state }
+				: person.address_country ? { field: "address_country", value: person.address_country } : null,
+			<FontAwesomeIcon icon={faHouse} />),
 			<BirthdayChip key="birthday" person={person} />,
 		];
 

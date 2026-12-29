@@ -242,8 +242,8 @@ export default class PeopleRouter {
 	getHistory = async (req: Request, res: Response) => {
 		res.set("Cache-Control", "private, no-store");
 		const owner = req.netid!;
-		const rows = await DirectoryPerson.sequelize!.query<{ term: string; initials: boolean; searched_at: Date }>(
-			`SELECT term, initials, searched_at FROM directory_history
+		const rows = await DirectoryPerson.sequelize!.query<{ term: string; initials: boolean; natural_mode: boolean; searched_at: Date }>(
+			`SELECT term, initials, natural_mode, searched_at FROM directory_history
 			 WHERE netid = $owner AND searched_at > NOW() - INTERVAL '24 hours'
 			 ORDER BY searched_at DESC`,
 			{ bind: { owner }, type: QueryTypes.SELECT },
@@ -253,10 +253,11 @@ export default class PeopleRouter {
 		const history = [];
 		for(const row of rows) {
 			const query = keys.openHistory(row.term, owner);
-			const id = row.initials + ":" + query;
+			const mode = row.natural_mode ? "natural" : row.initials ? "initials" : "full_name";
+			const id = mode + ":" + query;
 			if(!query || seen.has(id)) continue;
 			seen.add(id);
-			history.push({ query, mode: row.initials ? "initials" : "full_name", at: row.searched_at });
+			history.push({ query, mode, at: row.searched_at });
 		}
 		res.json(history);
 	};
@@ -391,9 +392,9 @@ export default class PeopleRouter {
 			&& submission.trim() && submission.length <= 200) {
 			try {
 				await DirectoryPerson.sequelize!.query(
-					"INSERT INTO directory_history (netid, term, initials) VALUES ($owner, $term, $initials)",
+					"INSERT INTO directory_history (netid, term, initials, natural_mode) VALUES ($owner, $term, $initials, $natural)",
 					{ bind: { owner: savedOwnerNetid, term: searchKeys().seal(submission.trim(), savedOwnerNetid),
-						initials: searchMode === "initials" } },
+						initials: searchMode === "initials", natural: req.body.natural === true } },
 				);
 			} catch {
 				console.error("Could not save private search history");
