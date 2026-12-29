@@ -30,7 +30,7 @@ fi
 [[ "${1:-}" == deploy || "${1:-}" == checkpoint ]] || { echo 'Usage: bash scripts/deploy/continue-with-yalies.sh checkpoint | deploy | rollback [checkpoint-directory]'; exit 1; }
 
 # Deploy the working tree deliberately; do not commit, reset, merge, or change branches.
-if [[ -s "$HOME/.nvm/nvm.sh" ]]; then
+if [[ "${GITHUB_ACTIONS:-}" != true && -s "$HOME/.nvm/nvm.sh" ]]; then
   unset npm_config_prefix NPM_CONFIG_PREFIX
   export NVM_DIR="$HOME/.nvm"
   set +u
