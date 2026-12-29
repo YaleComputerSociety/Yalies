@@ -274,3 +274,13 @@ test("inversion retains cue order, wording, case and other filters", () => {
 		assert.equal(editAnnotation(input, naturalSearch(input).marks[0], "invert"), "people cs major");
 	}
 });
+
+test("neighboring exclusions keep independent scopes", () => {
+	const input = "cs major exclude in BK";
+	const both = editAnnotation(input, naturalSearch(input).marks[1], "invert");
+	assert.equal(both, "cs major exclude not in BK");
+	assert.ok(naturalSearch(both).marks.every(m => m.excluded));
+	assert.equal(editAnnotation(both, naturalSearch(both).marks[1], "invert"), input);
+	const avatar = "people without a yalemoji";
+	assert.equal(editAnnotation(avatar, naturalSearch(avatar).marks[0], "invert"), "people with a yalemoji");
+});

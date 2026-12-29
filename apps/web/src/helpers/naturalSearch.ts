@@ -130,10 +130,6 @@ export function naturalSearch(input: string, now = new Date()) {
 	}
 	const at = (index: number) => tokens[index]?.lower ?? "";
 	const postfix = new Set<number>();
-	for(let i = 1; i < tokens.length; i++) {
-		if(at(i) === "exclude" && /^(?:name|initials?|intials?|init|majors?|college|hometown|country|state|year|birthdays?|bdays?)$/.test(at(i - 1))
-			&& (!at(i + 1) || /^(?:in|from|with|at|or|and|but)$/.test(at(i + 1)))) postfix.add(i);
-	}
 	const tags: SearchTag[] = [];
 	const marks: Annotation[] = [];
 	const names: number[] = [];
@@ -204,7 +200,15 @@ export function naturalSearch(input: string, now = new Date()) {
 			i += length;
 			continue;
 		}
-		if(postfix.has(i)) { i++; continue; }
+		// "Yavin name exclude" attaches to the previous type. An already
+		// negated phrase leaves the next exclusion free to start a new one.
+		if(word === "exclude" && /^(?:name|initials?|intials?|init|majors?|college|hometown|country|state|year|birthdays?|bdays?)$/.test(before)
+			&& (!marks.at(-1)?.excluded || (names.at(-1) ?? -1) === i - 2)) {
+			postfix.add(tokens[i].start);
+			explicitName = false;
+			i++;
+			continue;
+		}
 		if(negative.test(word)) { negate = true; explicitName = false; i++; continue; }
 		if(word === "or" || word === "nor") { negate ||= lastExcluded; i++; continue; }
 		if(word === "but") { negate = false; i++; continue; }
@@ -324,11 +328,10 @@ export function naturalSearch(input: string, now = new Date()) {
 	}
 	marks.sort((a, b) => a.start - b.start);
 	if(postfix.size) {
-		for(const phrase of phrases(input, marks)) {
-			if(!tokens.some((t, i) => postfix.has(i) && input.slice(phrase.to, t.start).trim() === "" && phrase.to < t.start)) continue;
-			const mark = marks.find(m => m.start === phrase.start)!;
-			mark.excluded = true;
-		}
+		phrases(input, marks).forEach((phrase, index) => {
+			const gap = input.slice(phrase.to).match(/^\s+/)?.[0];
+			if(gap && postfix.has(phrase.to + gap.length)) marks[index].excluded = true;
+		});
 		tags.length = 0;
 		for(const {field, value, excluded} of marks) {
 			if(excluded || (field !== "initials" && field !== "name")) tags.push({field, value, excluded});
@@ -456,7 +459,8 @@ export function phrases(input: string, marks: Annotation[]) {
 		const attribute = ["has_yalemoji", "is_saved", "suggested"].includes(field);
 		const prep = input.slice(boundary, from).match(/\b(?:in|at|from|with|of|on|a|the)(?:\s+(?:a|the))?\s+$/i)?.[0];
 		from -= prep?.length ?? 0;
-		const negation = mark.excluded ? input.slice(boundary, from).replace(/’/g, "'").match(negationPrefix)?.[0] : undefined;
+		const matched = mark.excluded && input.slice(boundary, from).replace(/’/g, "'").match(negationPrefix);
+		const negation = matched ? input.slice(from - matched[0].length, from) : undefined;
 		from -= negation?.length ?? 0;
 		const postfix = !!(suffix || college) && !prefix && !prep;
 		const tail = mark.excluded && !negation && input.slice(to).match(/^\s+exclude\b/i)?.[0];
@@ -486,9 +490,10 @@ export function editAnnotation(input: string, mark: Annotation, action: "remove"
 	if(action === "invert") {
 		if(phrase.excluded) {
 			replacement = phrase.negation ? original.replace(phrase.negation, "") : original;
+			if(/^without\s+a\s/i.test(original)) replacement = "with " + replacement;
 		} else if(phrase.postfix) {
 			replacement = original + " exclude";
-		} else if(/^in\s/i.test(original)) {
+		} else if(/^(?:in|with|from|at)\s/i.test(original) && (phrase.from > 0 || /^in\s/i.test(original))) {
 			replacement = "not " + original;
 		} else if(phrase.field === "name" && phrase.from === phrase.start) {
 			replacement = original + " name exclude";
