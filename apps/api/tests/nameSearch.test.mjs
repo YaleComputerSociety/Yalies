@@ -874,3 +874,14 @@ test("birthday exclusion preserves unknown birthdays and suggestions omit the si
 	const suggestions = await people({ filters: { suggested: ["true"], netid: ["rank91", "rank95", "tie-viewer"] } }, "tie-viewer");
 	assert.deepEqual(suggestions.map(p => p.netid), ["rank91", "rank95"]);
 });
+
+test("city matching tolerates misspellings within a state and inverts the whole pair", async () => {
+	const netid = ["rank91", "rank95", "tie-viewer"];
+	await routerSql.query(`UPDATE person SET address = 'Holland', address_state = CASE WHEN netid = 'rank91' THEN 'MI' ELSE 'OH' END
+		WHERE netid IN ('rank91', 'rank95')`);
+	invalidateSearchCache();
+	const found = await people({ filters: { netid, city_state: ["Hollan, MI"] } });
+	assert.deepEqual(found.map(p => p.netid), ["rank91"]);
+	const rest = await people({ filters: { netid }, exclude_filters: { city_state: ["Holland, MI"] } });
+	assert.deepEqual(rest.map(p => p.netid).sort(), ["rank95", "tie-viewer"]);
+});

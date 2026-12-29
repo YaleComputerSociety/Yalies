@@ -13,7 +13,7 @@ import { Op, QueryTypes, Sequelize, WhereOptions, type Order, type OrderItem } f
 import CAS from "../cas.js";
 import { findNameSearchIds, buildInitialsSearch, normalizeInitials, type NameSearchCandidate } from "../nameSearch.js";
 import { searchProximity, type SearchPerson } from "../searchProximity.js";
-import { buildExcludedFiltersWhere, buildLocationIncludesWhere, parseExcludedFilters, type ExcludedFilters } from "../filterExclusions.js";
+import { buildExcludedFiltersWhere, buildLocationIncludesWhere, parseExcludedFilters, validateCities, type ExcludedFilters } from "../filterExclusions.js";
 
 import { CARD_SEARCH_RANK, getYaleMojiAvatar, withYaleMojiAvatars, YALEMOJI_SEARCH_RANK } from "../yalemojiAvatar.js";
 
@@ -73,9 +73,9 @@ export function invalidateSearchCache(netid: string) {
 }
 
 type SearchMode = "default" | "full_name" | "first_name" | "last_name" | "initials";
-type SyntheticFilterField = "is_saved" | "saved_list" | "birthday" | "birth_date" | "has_yalemoji" | "suggested";
+type SyntheticFilterField = "city_state" | "is_saved" | "saved_list" | "birthday" | "birth_date" | "has_yalemoji" | "suggested";
 
-const SYNTHETIC_FILTER_FIELDS = new Set<SyntheticFilterField>(["is_saved", "saved_list", "birthday", "birth_date", "has_yalemoji", "suggested"]);
+const SYNTHETIC_FILTER_FIELDS = new Set<SyntheticFilterField>(["city_state", "is_saved", "saved_list", "birthday", "birth_date", "has_yalemoji", "suggested"]);
 const BIRTHDAY_FILTER_DAYS: Record<string, number> = {
 	today: 0,
 	next_3_days: 3,
@@ -357,6 +357,7 @@ export default class PeopleRouter {
 		const filtersRaw = req.body.filters || {};
 		let excludedFilters: ExcludedFilters;
 		try {
+			validateCities(filtersRaw.city_state);
 			excludedFilters = parseExcludedFilters(req.body.exclude_filters);
 		} catch(error) {
 			res.status(400).send(error instanceof Error ? error.message : "Invalid excluded filters");
@@ -549,8 +550,21 @@ export default class PeopleRouter {
 			savedOrder = savedNetids;
 		}
 
+		if(excludedFilters.is_saved) {
+			if(!savedOwnerNetid) { sendNoMatches(); return; }
+			const saved = await SavedContactModel.getSavedNetids(savedOwnerNetid);
+			if(saved.length) where = andWhere(where, { netid: { [Op.notIn]: saved } });
+		}
+
 		let people: DirectoryPerson[];
 		try {
+			if(excludedFilters.name) {
+				const ids = await findNameSearchIds(DirectoryPerson.sequelize!, excludedFilters.name[0], async (condition, attributes) =>
+					await DirectoryPerson.findAll({
+						where: andWhere(where, condition), attributes, raw: true,
+					}) as unknown as NameSearchCandidate[]);
+				if(ids.length) where = andWhere(where, { id: { [Op.notIn]: ids } });
+			}
 			let offset = page * pageSize;
 			const rankResults = !yalemojiBrowse && !listMatches && Boolean(query || isBirthdaySearch || suggested
 				|| (randomSeed === null && !savedOrder && (Object.keys(filtersRaw).length || Object.keys(excludedFilters).length)));
