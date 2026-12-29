@@ -866,3 +866,11 @@ test("history is session-specific, encrypted, and expires from view without dele
 	assert.notEqual(rows[0].term, rows[1].term);
 	assert.ok(rows.every(row => row.term.startsWith("v1:")));
 });
+
+test("birthday exclusion preserves unknown birthdays and suggestions omit the signed-in viewer", async () => {
+	const month = String(new Date().getMonth() + 1);
+	const matches = await people({ filters: { netid: ["rank91", "tie-viewer"] }, exclude_filters: { birth_date: [month] } });
+	assert.deepEqual(matches.map(p => p.netid), ["tie-viewer"]);
+	const suggestions = await people({ filters: { suggested: ["true"], netid: ["rank91", "rank95", "tie-viewer"] } }, "tie-viewer");
+	assert.deepEqual(suggestions.map(p => p.netid), ["rank91", "rank95"]);
+});

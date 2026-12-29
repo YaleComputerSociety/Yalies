@@ -73,9 +73,9 @@ export function invalidateSearchCache(netid: string) {
 }
 
 type SearchMode = "default" | "full_name" | "first_name" | "last_name" | "initials";
-type SyntheticFilterField = "is_saved" | "saved_list" | "birthday" | "birth_date";
+type SyntheticFilterField = "is_saved" | "saved_list" | "birthday" | "birth_date" | "has_yalemoji" | "suggested";
 
-const SYNTHETIC_FILTER_FIELDS = new Set<SyntheticFilterField>(["is_saved", "saved_list", "birthday", "birth_date"]);
+const SYNTHETIC_FILTER_FIELDS = new Set<SyntheticFilterField>(["is_saved", "saved_list", "birthday", "birth_date", "has_yalemoji", "suggested"]);
 const BIRTHDAY_FILTER_DAYS: Record<string, number> = {
 	today: 0,
 	next_3_days: 3,
@@ -503,6 +503,18 @@ export default class PeopleRouter {
 		if(birthdayWhere) where = andWhere(where, birthdayWhere);
 		if(birthDateWhere) where = andWhere(where, birthDateWhere);
 
+		const suggested = getFilterValues(filtersRaw, "suggested").includes("true");
+		if(suggested) {
+			if(!savedOwnerNetid) { sendNoMatches(); return; }
+			where = andWhere(where, { netid: { [Op.ne]: savedOwnerNetid } });
+		}
+		if(getFilterValues(filtersRaw, "has_yalemoji").includes("true")) {
+			where = andWhere(where, Sequelize.where(YALEMOJI_SEARCH_RANK, Op.lt, 2));
+		}
+		if(excludedFilters.has_yalemoji?.length) {
+			where = andWhere(where, Sequelize.where(YALEMOJI_SEARCH_RANK, 2));
+		}
+
 		let hiddenBirthdays = false;
 		// Only the unfiltered Yale College birthday feed may advertise the prompt.
 		if(restrictBirthdays && filtersRaw.school === YALE_COLLEGE
@@ -540,7 +552,7 @@ export default class PeopleRouter {
 		let people: DirectoryPerson[];
 		try {
 			let offset = page * pageSize;
-			const rankResults = !yalemojiBrowse && !listMatches && Boolean(query || isBirthdaySearch
+			const rankResults = !yalemojiBrowse && !listMatches && Boolean(query || isBirthdaySearch || suggested
 				|| (randomSeed === null && !savedOrder && (Object.keys(filtersRaw).length || Object.keys(excludedFilters).length)));
 			const viewer = rankResults ? await this.getSearchViewer(req.netid) : null;
 			if(query && searchMode === "full_name") {
@@ -563,6 +575,8 @@ export default class PeopleRouter {
 					[Sequelize.literal(`md5(concat(${randomSeed}, ':', id))`), "ASC"],
 					["id", "ASC"],
 				];
+			} else if(suggested && rankResults && !query) {
+				searchOrder = [...searchProximity(viewer).sqlOrder(DirectoryPerson.sequelize!), [CARD_SEARCH_RANK, "ASC"], ["id", "ASC"]];
 			} else if(rankResults) {
 				searchOrder = [[CARD_SEARCH_RANK, "ASC"], ...searchProximity(viewer).sqlOrder(DirectoryPerson.sequelize!), ...(searchOrder ?? getInitialsOrder())];
 			}

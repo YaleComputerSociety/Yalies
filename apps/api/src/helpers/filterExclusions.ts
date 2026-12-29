@@ -1,6 +1,6 @@
 import { Op, type WhereOptions } from "sequelize";
 
-const EXCLUDABLE_FIELDS = new Set(["year", "college", "major", "address_country", "address_state"]);
+const EXCLUDABLE_FIELDS = new Set(["year", "college", "major", "address_country", "address_state", "birth_date", "has_yalemoji"]);
 export type ExcludedFilters = Record<string, string[]>;
 
 export function parseExcludedFilters(input: unknown): ExcludedFilters {
@@ -12,6 +12,10 @@ export function parseExcludedFilters(input: unknown): ExcludedFilters {
 		if(!Array.isArray(values) || values.length > 100 || values.some(value => typeof value !== "string" || !value.trim() || value.length > 512)) {
 			throw new Error("Excluded filter values must be an array of nonempty strings");
 		}
+		if(field === "birth_date" && values.some(value => !/^(?:[1-9]|1[0-2])(?:-(?:[1-9]|[12]\d|3[01]))?$/.test(value))) {
+			throw new Error("Invalid excluded birthday");
+		}
+		if(field === "has_yalemoji" && values.some(value => value !== "true")) throw new Error("Invalid YaleMoji exclusion");
 		if(field === "year" && values.some(value => !/^\d{4}$/.test(value))) throw new Error("Excluded years must be four-digit years");
 		if(values.length > 0) result[field] = [...new Set(values)];
 	}
@@ -22,7 +26,16 @@ export function parseExcludedFilters(input: unknown): ExcludedFilters {
 export function buildExcludedFiltersWhere(filters: ExcludedFilters): WhereOptions {
 	const conditions: WhereOptions[] = [];
 	for(const [field, values] of Object.entries(filters)) {
-		if(field === "address_country") {
+		if(field === "has_yalemoji") continue; // Requires the avatar visibility expression in PeopleRouter.
+		if(field === "birth_date") {
+			for(const value of values) {
+				const [month, day] = value.split("-").map(Number);
+				conditions.push({ [Op.or]: [
+					{ birth_month: null }, { birth_month: { [Op.ne]: month } },
+					...(day ? [{ birth_day: null }, { birth_day: { [Op.ne]: day } }] : []),
+				] });
+			}
+		} else if(field === "address_country") {
 			for(const country of values) {
 				conditions.push({ [Op.or]: [{ address_country: { [Op.ne]: country } }, { address_country: null }] });
 				conditions.push({ [Op.or]: [{ address: { [Op.notILike]: `%${country.replace(/[\\%_]/g, "\\$&")}%` } }, { address: null }] });
