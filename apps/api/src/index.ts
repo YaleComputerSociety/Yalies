@@ -1,3 +1,4 @@
+import { searchKeys } from "./helpers/searchPrivacy.js";
 import { fileURLToPath } from "node:url";
 import {configDotenv} from "dotenv";
 import path from "path";
@@ -13,6 +14,8 @@ if (process.env.NODE_ENV === "development") {
 
 if(process.env.NODE_ENV === "development") console.log("******\nRunning in development mode.\n******\n\n");
 
+searchKeys(); // Reject malformed configuration before accepting requests.
+if(!process.env.SEARCH_LOG_KEY) console.warn("Using temporary search encryption keys for this worker");
 new CAS();
 const db = new DB();
 try {

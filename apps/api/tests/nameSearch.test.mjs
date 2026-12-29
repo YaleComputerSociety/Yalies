@@ -283,8 +283,8 @@ test("recents stores the returned NetIDs in each viewer's personalized order", a
 		const results = await people(body, netid);
 		assert.deepEqual(results.map(person => person.netid), expected);
 		await people(body, netid); // Cache hits must not append another entry.
-		const rows = await routerSql.query("SELECT results FROM recents WHERE netid = $netid AND query = 'proximity'", {
-			bind: { netid }, type: QueryTypes.SELECT,
+		const rows = await routerSql.query("SELECT results FROM recents WHERE netid = $netid AND query LIKE 'v1:%' AND results = $expected::text[]", {
+			bind: { netid, expected }, type: QueryTypes.SELECT,
 		});
 		assert.deepEqual(rows, [{ results: expected }]);
 	}
@@ -295,7 +295,7 @@ test("recents stores the returned NetIDs in each viewer's personalized order", a
 	});
 	assert.deepEqual(pageLog.results, page.map(person => person.netid));
 	assert.deepEqual(await people({ query: "qzxwvp" }, "rank-viewer"), []);
-	const [empty] = await routerSql.query("SELECT results FROM recents WHERE netid = 'rank-viewer' AND query = 'qzxwvp'", { type: QueryTypes.SELECT });
+	const [empty] = await routerSql.query("SELECT results FROM recents WHERE netid = 'rank-viewer' AND query LIKE 'v1:%' AND cardinality(results) = 0", { type: QueryTypes.SELECT });
 	assert.deepEqual(empty.results, []);
 });
 
@@ -835,4 +835,62 @@ test("equivalent filter sets share activity across workers, distinct selections 
 	const [result] = await routerSql.query("SELECT count(*)::int AS count FROM recents WHERE netid = $viewer",
 		{ bind: { viewer }, type: QueryTypes.SELECT });
 	assert.equal(result.count, 2);
+});
+
+test("history is session-specific, encrypted, and expires from view without deleting rows", async () => {
+	const owner = "history-owner";
+	const read = async netid => {
+		let result;
+		await router.getHistory({ netid }, {
+			set(name, value) { assert.equal(name, "Cache-Control"); assert.match(value, /no-store/); },
+			json(rows) { result = rows; },
+		});
+		return result;
+	};
+	const body = { query: "HL", searchMode: "initials", submission: "HL" };
+	await people(body, owner);
+	await people(body, owner);
+	await people({ ...body, page: 1 }, owner);
+	await people(body, owner, true);
+	assert.deepEqual(await read("other-owner"), []);
+	const entries = await read(owner);
+	assert.equal(entries.length, 1);
+	assert.equal(entries[0].query, "HL");
+	assert.equal(entries[0].mode, "initials");
+	await routerSql.query("UPDATE directory_history SET searched_at = NOW() - INTERVAL '25 hours' WHERE netid = $owner",
+		{ bind: { owner } });
+	assert.deepEqual(await read(owner), []);
+	const rows = await routerSql.query("SELECT term FROM directory_history WHERE netid = $owner",
+		{ type: QueryTypes.SELECT, bind: { owner } });
+	assert.equal(rows.length, 2);
+	assert.notEqual(rows[0].term, rows[1].term);
+	assert.ok(rows.every(row => row.term.startsWith("v1:")));
+});
+
+test("birthday exclusion preserves unknown birthdays and suggestions omit the signed-in viewer", async () => {
+	const month = String(new Date().getMonth() + 1);
+	const matches = await people({ filters: { netid: ["rank91", "tie-viewer"] }, exclude_filters: { birth_date: [month] } });
+	assert.deepEqual(matches.map(p => p.netid), ["tie-viewer"]);
+	const suggestions = await people({ filters: { suggested: ["true"], netid: ["rank91", "rank95", "tie-viewer"] } }, "tie-viewer");
+	assert.deepEqual(suggestions.map(p => p.netid), ["rank91", "rank95"]);
+});
+
+test("city matching tolerates misspellings within a state and inverts the whole pair", async () => {
+	const netid = ["rank91", "rank95", "tie-viewer"];
+	await routerSql.query(`UPDATE person SET address = 'Holland', address_state = CASE WHEN netid = 'rank91' THEN 'MI' ELSE 'OH' END
+		WHERE netid IN ('rank91', 'rank95')`);
+	const found = await people({ filters: { netid, city_state: ["Hollan, MI"] } });
+	assert.deepEqual(found.map(p => p.netid), ["rank91"]);
+	const rest = await people({ filters: { netid }, exclude_filters: { city_state: ["Holland, MI"] } });
+	assert.deepEqual(rest.map(p => p.netid).sort(), ["rank95", "tie-viewer"]);
+});
+
+test("name and initials alternatives are unioned within directory filters", async () => {
+	const netid = ["rank91", "rank95", "tie-viewer"];
+	for(const filter of [{ name: ["Proximity", "Viewer Account"] }, { initials: ["PR", "V.A."] }]) {
+		const matches = await people({ filters: { netid, ...filter } });
+		assert.deepEqual(matches.map(p => p.netid).sort(), netid);
+		const restricted = await people({ filters: { netid, ...filter, college: ["Branford College"] } });
+		assert.deepEqual(restricted.map(p => p.netid).sort(), ["rank91", "rank95"]);
+	}
 });

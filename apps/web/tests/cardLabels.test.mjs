@@ -19,6 +19,30 @@ function load(path, imports = {}) {
 const { MAJOR_ABBREVIATIONS, COLLEGE_SHORT_NAMES, formatCardCollegeYear, formatCardMajor } = load("../src/helpers/cardLabels.ts");
 const { ALLOWED_MAJORS } = load("../../../packages/shared/majors.ts");
 const { getMajorIconKind } = load("../src/helpers/majorIconKind.ts");
+const { choice, searchChoices, searchMajors } = load("../src/helpers/majorSearch.ts", {
+	"yalies-shared": { ALLOWED_MAJORS }, "./cardLabels": { MAJOR_ABBREVIATIONS },
+});
+
+test("location searches accept codes and names but only return listed values", () => {
+	const states = [choice("CA", "California"), choice("CT", "Connecticut")];
+	assert.equal(searchChoices("ct", states)[0], "CT");
+	assert.equal(searchChoices("connect", states)[0], "CT");
+	const countries = [choice("United States", "USA", "US"), choice("Canada")];
+	assert.equal(searchChoices("usa", countries)[0], "United States");
+	assert.equal(searchChoices("can", countries)[0], "Canada");
+	assert.equal(searchChoices("Atlantis", countries).length, 0);
+});
+
+test("major search ranks known names, abbreviations and partial spellings", () => {
+	assert.deepEqual(searchMajors(""), ALLOWED_MAJORS);
+	for(const major of ALLOWED_MAJORS) assert.equal(searchMajors(major)[0], major);
+	for(const [query, major] of Object.entries({
+		"CS": "Computer Science", "comp sci": "Computer Science", "cs math": "Computer Science & Mathematics",
+		"s&ds": "Statistics and Data Science", "pHYsics": "Physics", "MCDB": "Molecular,Cellular,Dev Biology",
+	})) assert.equal(searchMajors(query)[0], major);
+	assert.ok(searchMajors("cmputr").includes("Computer Science"));
+	assert.equal(searchMajors("no such major").length, 0);
+});
 
 test("every approved major has an editable nonempty card acronym", () => {
 	assert.equal(ALLOWED_MAJORS.length, 86);
@@ -46,13 +70,16 @@ test("unrecognized majors and college names stay readable instead of disappearin
 
 test("major icons follow their subject, including combined and intensive majors", () => {
 	const groups = {
-		computer: ["Computer Science", "Computer Science & Psychology", "Computer Science & Econ", "Computing and the Arts", "Elec Engineering & Comp Sci"],
+		computer: ["Computer Science", "Computer Science & Psychology", "Computer Science & Econ", "Elec Engineering & Comp Sci"],
+		palette: ["Art", "History of Art", "Computing and the Arts", "Film and Media Studies", "Film and Media Studies (Int.)", "TheaterDancePerformanceStudies", "Theater & Performance Studies"],
+		city: ["Architecture", "Urban Studies"],
+		music: ["Music", "Music (Int.)"],
 		flask: ["Chemical Engineering", "Chemistry (Int.)", "Engineering Science-Chemical"],
 		planet: ["Astronomy", "Astrophysics", "Earth and Planetary Sciences"],
 		brain: ["Cognitive Science", "Psychology", "Neuroscience"],
 		dna: ["Biomedical Engineering", "Ecology & Evolutionary Biology", "Molecular Biophysics & Biochem", "Molecular,Cellular,DevBio(Int)"],
 		bars: ["Mathematics", "Applied Mathematics", "Computer Science & Mathematics", "Economics & Mathematics", "Mathematics & Philosophy", "Mathematics (Int.)", "Mathematics & Physics", "Statistics and Data Science"],
-		battery: ["Electrical Engineering", "Engineering Science-Electrical"],
+		bolt: ["Electrical Engineering", "Engineering Science-Electrical"],
 		line: ["Economics"],
 		globe: ["Global Affairs"],
 		tree: ["Environmental Studies"],

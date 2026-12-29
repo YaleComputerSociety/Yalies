@@ -1,4 +1,4 @@
-import { discoveryFieldsCompleted, ALLOWED_MAJORS, SAVE_DIRECTORY_OVERRIDES_SQL, PROFILE_TEXT_LIMIT, isReviewField, reviewText, type ProfileChangeResult } from "yalies-shared";
+import { discoveryFieldsCompleted, ALLOWED_MAJORS, SAVE_DIRECTORY_OVERRIDES_SQL, PROFILE_TEXT_LIMIT, isReviewField, requestedProfileFields, locationRequestError, type ProfileChangeResult } from "yalies-shared";
 import { QueryTypes } from "sequelize";
 import { getDiscoveryStats } from "../discoveryStats.js";
 import express, { Request, Response } from "express";
@@ -13,11 +13,12 @@ import DiscoveryProfileModel from "../models/DiscoveryProfileModel.js";
 import { parseDiscoveryUpdate } from "../discoveryProfile.js";
 import { getAccountSetup } from "../accountSetup.js";
 import UserProfileModel from "../models/UserProfileModel.js";
-import PersonModel from "../models/PersonModel.js";
+import PersonModel, { DirectoryPerson } from "../models/PersonModel.js";
 import { getVisibility, saveVisibility } from "../directoryVisibility.js";
 import DataChangeRequestModel from "../models/DataChangeRequestModel.js";
 import { detectFace, compareFaces, shouldRunFacecheck } from "../facecheck.js";
-import { getYaleMojiAvatar } from "../yalemojiAvatar.js";
+import { getYaleMojiAvatar, getYaleMojiPortraits } from "../yalemojiAvatar.js";
+import { asyncRoute } from "../loadControl.js";
 
 const GCS_BUCKET_NAME = "yalies-photos";
 // On Cloud Run we authenticate via the attached runtime service account
@@ -134,6 +135,10 @@ export default class UserProfileRouter {
 		router.put("/me/visibility", CAS.requireAuthenticationSessionOnly, this.updateVisibility);
 		router.get("/me/full", CAS.requireAuthenticationSessionOnly, this.getMyFullProfile);
 		router.get("/me/yalemoji", CAS.requireAuthenticationSessionOnly, this.getMyYaleMoji);
+		router.get("/me/yalemoji/portraits", CAS.requireAuthenticationSessionOnly, asyncRoute(async (_req, res) => {
+			res.set("Cache-Control", "private, no-store");
+			res.json(await getYaleMojiPortraits(PersonModel.sequelize!));
+		}));
 		router.get("/me", CAS.requireAuthenticationSessionOnly, this.getMyProfile);
 		router.put("/me", CAS.requireAuthenticationSessionOnly, this.updateMyProfile);
 		router.post("/me/photo", CAS.requireAuthenticationSessionOnly, uploadPhotoMiddleware, this.uploadPhoto);
@@ -203,9 +208,9 @@ export default class UserProfileRouter {
 
 	updateVisibility = async (req: Request, res: Response) => {
 		const { field, visible } = req.body ?? {};
-		if((field !== "school" && field !== "major" && field !== "location") ||
+		if((field !== "major" && field !== "location") ||
 			typeof visible !== "boolean" || Object.keys(req.body).length !== 2) {
-			return res.status(400).send("Choose a school, major or location visibility setting.");
+			return res.status(400).send("Choose a major or location visibility setting.");
 		}
 		try {
 			return res.status(200).json(await saveVisibility(req.netid, field, visible));
@@ -462,11 +467,18 @@ export default class UserProfileRouter {
 		if(major && !ALLOWED_MAJORS.includes(major)) {
 			return res.status(400).send("Choose a major from the list.");
 		}
-		const review = reviewText(changes);
+		const review = requestedProfileFields(changes);
+		const locationError = locationRequestError(review);
+		if(locationError) return res.status(400).send(locationError);
 		const needsReview = Object.keys(review).length > 0;
 		if(!major && !needsReview) return res.status(400).send("No fields to change");
 
 		try {
+			// U.S. locations are always available. Other choices come from /filters.
+			if(review.address_country && review.address_country !== "United States" && !await DirectoryPerson.findOne({
+				attributes: ["address_country"], where: { address_country: review.address_country },
+			})) return res.status(400).send("Choose a country from the list.");
+
 			// Both writes must succeed before a mixed submission can be confirmed.
 			const result = await PersonModel.sequelize!.transaction(async transaction => {
 				if(major) {
@@ -481,7 +493,7 @@ export default class UserProfileRouter {
 					requester_netid: req.netid,
 					target_netid: req.netid,
 					status: "pending",
-					requested_changes: review,
+					requested_changes: major ? { ...review, published_major: major } : review,
 				}, { transaction }) : null;
 				return { published_major: major, request_id: request?.id ?? null } satisfies ProfileChangeResult;
 			});

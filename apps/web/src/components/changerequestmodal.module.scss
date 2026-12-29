@@ -209,7 +209,7 @@ html.scroll_lock, html.scroll_lock body {
 	svg { width: 12px; height: 13px; flex-shrink: 0; }
 	[role="option"] { cursor: pointer; }
 	[aria-selected="true"] { font-weight: 600; }
-	[role="option"]:hover {
+	[role="option"]:hover, [data-active="true"] {
 		background: shared.$accent-color-soft;
 		color: shared.$accent-color;
 	}

@@ -18,12 +18,14 @@ async function intercept(page, responses, submit) {
 }
 
 const profileResponses = {
+  [API.filters]: { address_country: ["United States", "Canada"] },
   [API.profileMeFull]: { profile: { netid: student.netid }, person: student },
   [API.profileMeDiscoveryStats]: { searches_this_week: 3, unique_searchers: 2 },
   [API.profileMeYaleMoji]: { netid: student.netid, yalemoji: {
     version: 1, png_url: "/no_image.png", svg_url: "/logo.svg", background_url: "/logo.svg",
   } },
   ["/v3/notifications"]: [],
+  [API.savedLists]: { lists: [], default_list_id: null, total: 0 },
   [API.profileMeSetup]: { points: 5, yalemoji_set: true, discovery_profile: {} },
 };
 
@@ -55,7 +57,7 @@ for (const [layout, width, height] of [["desktop", 1280, 800], ["mobile", 375, 6
     const list = form.getByRole("listbox");
     const options = list.getByRole("option");
     await expect(options).toHaveCount(86);
-    expect(await options.allTextContents()).toEqual(ALLOWED_MAJORS);
+    expect(await options.evaluateAll(items => items.map(item => item.title))).toEqual(ALLOWED_MAJORS);
     await expect(options.locator("svg")).toHaveCount(86);
     const menu = await list.boundingBox();
     await major.fill("no such major");
@@ -88,10 +90,10 @@ for (const [layout, width, height] of [["desktop", 1280, 800], ["mobile", 375, 6
 for (const [kind, changes, response, label, message] of [
   ["major", { major: "Economics" }, { published_major: "Economics", request_id: null },
     "Update Major", "Your major has been updated."],
-  ["text", { address: "New Haven" }, { published_major: null, request_id: 1 },
-    "Submit Request (1 field)", "Your changes were submitted for review."],
-  ["mixed", { major: "Economics", address: "New Haven", last_name: "Chen" }, { published_major: "Economics", request_id: 2 },
-    "Submit Request (2 fields)", "Your major has been updated. Your other changes were submitted for review."],
+  ["text", { address: "New Haven", address_state: "CT", address_country: "United States" }, { published_major: null, request_id: 1 },
+    "Submit Request (3 fields)", "Your changes were submitted for review."],
+  ["mixed", { major: "Economics", address: "New Haven", address_state: "CT", address_country: "United States", last_name: "Chen" }, { published_major: "Economics", request_id: 2 },
+    "Submit Request (4 fields)", "Your major has been updated. Your other changes were submitted for review."],
 ]) {
   test(`${kind} submission counts review fields and shows only the relevant confirmation`, async ({ page }) => {
     const posts = [];
@@ -101,11 +103,18 @@ for (const [kind, changes, response, label, message] of [
     });
     await form.getByLabel("First Name").fill("   ");
     await expect(submit).toBeDisabled();
-    if (changes.address) await form.getByLabel("City").fill("  New Haven  ");
+    if (changes.address) {
+      await form.getByLabel("City").fill("  New Haven  ");
+      await expect(form.getByLabel("Country", { exact: true })).toHaveValue("United States");
+      await expect(submit).toBeDisabled();
+      await form.getByLabel("State", { exact: true }).fill("CT");
+      await form.getByRole("option", { name: "Connecticut", exact: true }).click();
+    }
     if (changes.last_name) await form.getByLabel("Last Name").fill("Chen");
     if (changes.major) {
       await major.click();
-      await form.getByRole("option", { name: "Economics", exact: true }).click();
+      await form.getByRole("option", { name: "Econ", exact: true }).click();
+      await expect(major).toHaveValue("Econ");
     }
     await expect(submit).toHaveText(label);
     await submit.click();
@@ -119,6 +128,31 @@ for (const [kind, changes, response, label, message] of [
   });
 }
 
+test("changing to a non-U.S. country removes both domestic fields from the request", async ({ page }) => {
+  const posts = [];
+  const { form, submit } = await openForm(page, route => {
+    posts.push(route.request().postDataJSON());
+    return route.fulfill({ status: 201, json: { request_id: 1, published_major: null } });
+  });
+  const country = form.getByLabel("Country", { exact: true });
+  const city = form.getByLabel("City", { exact: true });
+  const state = form.getByLabel("State", { exact: true });
+  for (const field of [country, city, state]) await expect(field).toHaveValue("");
+  await state.fill("conn");
+  await form.getByRole("option", { name: "Connecticut" }).click();
+  await expect(country).toHaveValue("United States");
+  await expect(submit).toBeDisabled();
+  await city.fill("Hartford");
+  await expect(submit).toBeEnabled();
+  await country.fill("can");
+  await form.getByRole("option", { name: "Canada" }).click();
+  await expect(city).toHaveCount(0);
+  await expect(state).toHaveCount(0);
+  await submit.click();
+  await expect(form).toBeHidden();
+  expect(posts).toEqual([{ requested_changes: { address_country: "Canada" } }]);
+});
+
 test("pending submissions cannot repeat and a failed request retains the draft", async ({ page }) => {
   const pending = Promise.withResolvers();
   let calls = 0;
@@ -128,6 +162,8 @@ test("pending submissions cannot repeat and a failed request retains the draft",
     return route.fulfill({ status: 503, body: "Please retry" });
   });
   await form.getByLabel("City").fill("Hartford");
+  await form.getByLabel("State", { exact: true }).fill("CT");
+  await form.getByRole("option", { name: "Connecticut", exact: true }).click();
   await submit.click();
   await expect(submit).toBeDisabled();
   await expect(form.getByRole("button", { name: "Cancel" })).toBeDisabled();
@@ -199,31 +235,6 @@ test("photo approval has its own message and sends no text corrections", async (
   expect(decisions).toEqual([{ status: "approved", admin_notes: "Looks good" }]);
 });
 
-test("reopening the directory major menu refreshes both include and exclude choices", async ({ page }) => {
-  const filters = { major: ["History"], school: ["Yale College"], college: [], year: [] };
-  const searches = [];
-  await intercept(page, { ...profileResponses, [API.filters]: filters }, (route, path) => {
-    if (path !== API.people) return route.abort();
-    searches.push(route.request().postDataJSON());
-    return route.fulfill({ json: [] });
-  });
-  await page.goto(web);
-  const trigger = page.getByRole("button", { name: /^Major:/ });
-  const menu = page.getByRole("dialog", { name: "Major" });
-  await trigger.click();
-  await expect(menu.getByRole("button", { name: "History" })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(menu).toBeHidden();
-  filters.major = ["Economics"];
-  await trigger.click();
-  await menu.getByRole("button", { name: "Economics", exact: true }).click();
-  await expect(menu.getByRole("button", { name: "History" })).toHaveCount(0);
-  await expect.poll(() => searches.at(-1)?.filters.major).toEqual(["Economics"]);
-  await menu.getByRole("button", { name: "Exclude Economics" }).click();
-  await expect.poll(() => searches.at(-1)?.exclude_filters?.major).toEqual(["Economics"]);
-  expect(searches.at(-1).filters.major).toBeUndefined();
-});
-
 test.describe("touch input", () => {
   test.use({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true });
 
@@ -235,14 +246,14 @@ test.describe("touch input", () => {
     const initial = await major.boundingBox();
     await major.tap();
     await major.fill("computer science");
-    const option = form.getByRole("option", { name: choice, exact: true });
+    const option = form.getByRole("option", { name: "CS & Math", exact: true });
     const icon = option.locator("svg");
     await expect(icon).toHaveAttribute("data-icon", "chart-column");
     const color = await icon.evaluate(element => getComputedStyle(element).color);
     await option.tap();
-    await expect(major).toHaveValue(choice);
+    await expect(major).toHaveValue("CS & Math");
     expect(await major.boundingBox()).toEqual(initial);
-    const selected = form.getByText(choice, { exact: true }).locator("..").locator("svg");
+    const selected = form.getByText("CS & Math", { exact: true }).locator("..").locator("svg");
     await expect(selected).toHaveCSS("color", color);
     const inset = (await selected.boundingBox()).x - initial.x;
     expect(inset).toBeGreaterThan(0);
@@ -260,7 +271,7 @@ for (const width of [1280, 375]) {
     await page.setViewportSize({ width, height: 900 });
     const person = { ...student, college: "Berkeley", year: 2026, school: "Yale College",
       major: "Anthropology", address: "New Haven, CT, United States", address_state: "CT", address_country: "United States" };
-    const visibility = { school: true, major: true, location: true };
+    const visibility = { major: true, location: true };
     const responses = { ...profileResponses, [API.profileMeFull]: {
       profile: { netid: student.netid, directory_visibility: visibility }, person,
     } };
@@ -272,13 +283,13 @@ for (const width of [1280, 375]) {
       if (path !== API.profileMeVisibility) return route.abort();
       const body = route.request().postDataJSON();
       saves.push(body);
-      if (body.field === "school") return route.fulfill({ status: 500 });
+      if (body.field === "location" && body.visible) return route.fulfill({ status: 500 });
       visibility[body.field] = body.visible;
       return route.fulfill({ json: visibility });
     });
     await page.goto(web + "/profile");
     const card = page.getByRole("region", { name: "Your information" });
-    await expect(card.getByRole("switch")).toHaveCount(3);
+    await expect(card.getByRole("switch")).toHaveCount(2);
     const yalemoji = page.getByRole("switch", { name: "Show my Yalemoji on my profile" });
     await expect(yalemoji).toHaveCSS("width", "28px");
     await expect(yalemoji).toHaveCSS("height", "16px");
@@ -289,7 +300,9 @@ for (const width of [1280, 375]) {
     expect(reference[1]).toBe("600");
     expect(await style(card.getByText("Class of 2026"))).toEqual(reference);
     const toggle = field => card.getByRole("switch", { name: `Show my ${field} publicly` });
-    for (const [field, value] of Object.entries({ school: person.school, major: person.major, location: person.address })) {
+    await expect(toggle("school")).toHaveCount(0);
+    expect(await style(card.getByText(person.school, { exact: true }))).toEqual(reference);
+    for (const [field, value] of Object.entries({ major: person.major, location: "New Haven, CT" })) {
       const text = card.getByText(value, { exact: true });
       expect(await style(text)).toEqual(reference);
       await expect(toggle(field)).toBeChecked();
@@ -326,8 +339,180 @@ for (const width of [1280, 375]) {
     await expect(toggle("major")).toBeChecked();
     await expect.poll(() => style(majorText)).toEqual(reference);
     await expect(toggle("location")).not.toBeChecked();
-    await toggle("school").click();
-    await expect(card.getByRole("alert")).toContainText("Could not confirm school visibility");
-    await expect(toggle("school")).toBeChecked();
+    await toggle("location").click();
+    await expect(card.getByRole("alert")).toContainText("Could not confirm location visibility");
+    await expect(toggle("location")).not.toBeChecked();
   });
 }
+
+for (const [width, columns] of [[390, 1], [900, 3], [1280, 4]]) {
+  test(`directory at ${width}px has finite ID rows and remembers Classic`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const college = "Berkeley College";
+    const people = Array.from({ length: columns + 1 }, (_, i) => ({
+      ...student, netid: "peer" + i, first_name: "Alex" + i, year: 2028 + i % 2, college,
+      yalemoji: profileResponses[API.profileMeYaleMoji].yalemoji,
+    }));
+    await intercept(page, {
+      ...profileResponses,
+      [API.filters]: { school: ["Yale College"], year: [2028, 2029], college: [college], major: ["History"] },
+      [API.profileMeFull]: { profile: { netid: student.netid }, person: { ...student, college } },
+    }, (route, path) => path === API.people ? route.fulfill({ json: people }) : route.abort());
+    await page.goto(web);
+    await page.getByLabel("Directory options").click();
+    await expect(page.getByRole("button", { name: /feeling lucky/i })).toHaveCount(0);
+    await page.getByRole("button", { name: "Cards", exact: true }).click();
+    const birthdays = page.getByRole("region", { name: "Birthdays Today" });
+    await expect(page.getByRole("region", { name: "People in Berkeley College" })).toBeVisible();
+    const cards = birthdays.locator("[data-yalemoji-expanded]");
+    await expect(cards).toHaveCount(columns + 1);
+    const box = await cards.first().boundingBox();
+    expect(box.width / box.height).toBeCloseTo(53.98 / 85.6, 2);
+    expect((await birthdays.boundingBox()).width).toBeCloseTo(columns * box.width + (columns - 1) * 16, 0);
+    if (columns === 1) {
+      const behind = await cards.nth(1).boundingBox();
+      expect(behind.y).toBeLessThan(box.y);
+      expect(behind.width).toBeLessThan(box.width);
+      expect(behind.x).toBeLessThan(box.x + box.width);
+      await expect(birthdays.getByText("1 / 2")).toBeVisible();
+    }
+    const next = birthdays.getByRole("button", { name: /Next cards/ });
+    await next.click();
+    await expect(next).toBeDisabled();
+    if (columns === 1) {
+      await expect(birthdays.getByText("2 / 2")).toBeVisible();
+      expect((await cards.nth(1).boundingBox()).width).toBeCloseTo(box.width, 0);
+    }
+    await birthdays.getByRole("button", { name: /Previous cards/ }).click();
+    await expect(next).toBeEnabled();
+    const input = page.getByRole("searchbox", { name: "Search Yalies" });
+    await input.fill("Alex");
+    await input.press("Enter");
+    await expect(page.getByRole("region", { name: "Class of 2029" })).toBeVisible();
+    await expect(birthdays).toHaveCount(0);
+    await page.getByLabel("Directory options").click();
+    const classic = page.getByRole("button", { name: "Classic", exact: true });
+    await classic.click();
+    await page.reload();
+    await page.getByLabel("Directory options").click();
+    await expect(page.getByRole("button", { name: "Cards", exact: true })).toBeVisible();
+  });
+}
+
+test("recent search reruns the submitted text and mode", async ({ page }) => {
+  let submission;
+  await intercept(page, {
+    ...profileResponses,
+    [API.filters]: { school: ["Yale College"], year: [], college: [], major: [] },
+    [API.peopleHistory]: [{ query: "AL", mode: "initials", at: new Date().toISOString() }],
+  }, (route, path) => {
+    if (path !== API.people) return route.abort();
+    const body = route.request().postDataJSON();
+    if (body.submission) submission = body;
+    return route.fulfill({ json: [] });
+  });
+  await page.goto(web);
+  await page.getByLabel("Directory options").click();
+  await page.getByRole("button", { name: "Recent searches" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /AL · Initials/ }).click();
+  await expect.poll(() => submission).toMatchObject({ submission: "initials AL", query: "AL", searchMode: "initials", page: 0 });
+  await expect(page.getByRole("dialog", { name: "Recent searches" })).toHaveCount(0);
+});
+
+test("Composer decorates original text and card filters keep the clicked person first", async ({ page }) => {
+  const college = "Berkeley College";
+  const major = "Computer Science";
+  const alex = { ...student, college, major, year: 2029 };
+  const peer = { ...alex, first_name: "Sam", netid: "demo2" };
+  let last;
+  await intercept(page, {
+    ...profileResponses,
+    [API.filters]: { school: ["Yale College"], year: [2029], college: [college], major: [major] },
+  }, (route, path) => {
+    if (path === API.peopleListMatches) return route.fulfill({ json: { netids: [], count: 0 } });
+    if (path !== API.people) return route.abort();
+    const body = route.request().postDataJSON();
+    if (body.filters?.birth_month) return route.fulfill({ json: [] });
+    last = body;
+    return route.fulfill({ json: body.query ? [alex] : [peer, alex] });
+  });
+  await page.goto(web);
+  await page.getByLabel("Directory options").click();
+  await page.getByRole("button", { name: "Cards", exact: true }).click();
+  await expect(page.getByRole("group", { name: "Search mode" })).toHaveCount(0);
+  const input = page.getByRole("searchbox", { name: "Search Yalies" });
+  await input.fill("Girls in berekely");
+  await expect(input).toHaveText("Girls in berekely");
+  await expect(input.locator("span")).toHaveCount(0);
+  await input.press("Space");
+  await expect(input.locator("span")).toHaveCount(1);
+  await expect(input.locator('[data-field="college"]')).toHaveText("in berekely");
+  await input.fill("People not in Franklin");
+  await input.press("Space");
+  await expect(input.locator("[data-excluded]")).toHaveText("not in Franklin");
+  await input.fill("CS Majors in BK");
+  await input.press("Enter");
+  await expect.poll(() => last).toMatchObject({
+    submission: "CS Majors in BK", natural: true, query: null, filters: { major: [major], college: [college] },
+  });
+  await expect(input).toHaveText("CS Majors in BK");
+  await input.fill("Alex studying CS");
+  await input.press("Enter");
+  await expect.poll(() => last?.query).toBe("Alex");
+  await page.getByRole("button", { name: "Filter by Berkeley College" }).first().click();
+  await expect.poll(() => last).toMatchObject({ query: null, filters: { major: [major], college: [college] } });
+  const matches = page.getByRole("region", { name: "Similar people" });
+  await expect(matches.getByRole("heading", { level: 3 })).toHaveText(["Alex Lee", "Sam Lee"]);
+});
+
+test("composer accepts hints, explains hometowns, and prevents mixed name modes", async ({ page }) => {
+  let last;
+  await intercept(page, { ...profileResponses, [API.filters]: { school: ["Yale College"] } }, (route, path) => {
+    if (path === API.peopleListMatches) return route.fulfill({ json: { netids: [], count: 0 } });
+    if (path !== API.people) return route.abort();
+    const body = route.request().postDataJSON();
+    if (body.submission) last = body;
+    return route.fulfill({ json: [] });
+  });
+  await page.goto(web);
+  const input = page.getByRole("searchbox");
+  await input.fill("td");
+  await expect(input).toHaveAttribute("data-suggestion", " college");
+  await expect(input.locator("[data-field]")).toHaveCount(0);
+  await input.fill("td ");
+  await expect(input).toHaveAttribute("data-suggestion", "college");
+  await input.press("Enter");
+  await expect(input).toHaveText("td college");
+  await input.fill("td init");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(input).toHaveText("td initials");
+  await expect.poll(() => last).toMatchObject({ searchMode: "initials", query: "td" });
+  await input.fill("people without cs major ");
+  const phrase = input.locator('[data-field="major"]');
+  await expect(phrase).toHaveText("without cs major");
+  await expect(phrase.locator("strong")).toHaveText(["without", "major"]);
+  await page.getByRole("button", { name: /Edit major/ }).click();
+  await page.getByRole("button", { name: "Invert", exact: true }).click();
+  await expect(input).toHaveText("people cs major");
+  await page.getByRole("button", { name: /Edit major/ }).click();
+  await page.getByRole("button", { name: "Invert", exact: true }).click();
+  await expect(input).toHaveText("people without cs major");
+  await page.getByRole("button", { name: /Edit major/ }).click();
+  await page.getByLabel("Filter phrase").fill("econ major");
+  await page.getByRole("dialog", { name: "Edit filter" }).getByText("Save").click();
+  await expect(input).toHaveText("people econ major");
+  await expect.poll(() => last?.filters).toMatchObject({ major: ["Economics"] });
+  await input.fill("grand rapids mi");
+  await input.press("Enter");
+  await page.getByRole("button", { name: /Edit city, state/ }).click();
+  const popup = page.getByRole("dialog", { name: "Edit filter" });
+  await expect(popup).toContainText("Grand Rapids, MI");
+  await popup.getByText("Invert").click();
+  await expect.poll(() => last?.exclude_filters).toMatchObject({ city_state: ["Grand Rapids, MI"] });
+  await input.fill("Alex or YF initials ");
+  await expect(page.getByRole("button", { name: "Search", exact: true })).toBeDisabled();
+  await input.fill("alex chen berkeley bro");
+  await input.press("Enter");
+  await expect.poll(() => last?.filters).toMatchObject({ name: ["alex chen", "bro"], college: ["Berkeley College"] });
+});

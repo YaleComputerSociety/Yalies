@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { searchKeys } from "../searchPrivacy.js";
 import { readDirectoryRevision, type DirectoryRevision } from "../directoryRevision.js";
 import { asyncRoute } from "../loadControl.js";
 import express, {Request, Response} from "express";
@@ -13,7 +13,7 @@ import { Op, QueryTypes, Sequelize, WhereOptions, type Order, type OrderItem } f
 import CAS from "../cas.js";
 import { findNameSearchIds, buildInitialsSearch, normalizeInitials, type NameSearchCandidate } from "../nameSearch.js";
 import { searchProximity, type SearchPerson } from "../searchProximity.js";
-import { buildExcludedFiltersWhere, buildLocationIncludesWhere, parseExcludedFilters, type ExcludedFilters } from "../filterExclusions.js";
+import { buildExcludedFiltersWhere, buildLocationIncludesWhere, parseExcludedFilters, validateCities, type ExcludedFilters } from "../filterExclusions.js";
 
 import { CARD_SEARCH_RANK, getYaleMojiAvatar, withYaleMojiAvatars, YALEMOJI_SEARCH_RANK } from "../yalemojiAvatar.js";
 
@@ -73,9 +73,9 @@ export function invalidateSearchCache(netid: string) {
 }
 
 type SearchMode = "default" | "full_name" | "first_name" | "last_name" | "initials";
-type SyntheticFilterField = "is_saved" | "saved_list" | "birthday" | "birth_date";
+type SyntheticFilterField = "name" | "initials" | "city_state" | "is_saved" | "saved_list" | "birthday" | "birth_date" | "has_yalemoji" | "suggested";
 
-const SYNTHETIC_FILTER_FIELDS = new Set<SyntheticFilterField>(["is_saved", "saved_list", "birthday", "birth_date"]);
+const SYNTHETIC_FILTER_FIELDS = new Set<SyntheticFilterField>(["name", "initials", "city_state", "is_saved", "saved_list", "birthday", "birth_date", "has_yalemoji", "suggested"]);
 const BIRTHDAY_FILTER_DAYS: Record<string, number> = {
 	today: 0,
 	next_3_days: 3,
@@ -234,8 +234,32 @@ export default class PeopleRouter {
 		const router = express.Router();
 		router.post("/", CAS.requireAuthentication, asyncRoute((req, res) => this.getPeople(req, res)));
 		router.post("/list-matches", CAS.requireAuthenticationSessionOnly, asyncRoute((req, res) => this.getPeople(req, res, true)));
+		router.get("/history", CAS.requireAuthenticationSessionOnly, asyncRoute(this.getHistory));
 		router.get("/suggest", CAS.requireAuthentication, asyncRoute(this.getSuggestions));
 		return router;
+	};
+
+	getHistory = async (req: Request, res: Response) => {
+		res.set("Cache-Control", "private, no-store");
+		const owner = req.netid!;
+		const rows = await DirectoryPerson.sequelize!.query<{ term: string; initials: boolean; natural_mode: boolean; searched_at: Date }>(
+			`SELECT term, initials, natural_mode, searched_at FROM directory_history
+			 WHERE netid = $owner AND searched_at > NOW() - INTERVAL '24 hours'
+			 ORDER BY searched_at DESC`,
+			{ bind: { owner }, type: QueryTypes.SELECT },
+		);
+		const keys = searchKeys();
+		const seen = new Set<string>();
+		const history = [];
+		for(const row of rows) {
+			const query = keys.openHistory(row.term, owner);
+			const mode = row.natural_mode ? "natural" : row.initials ? "initials" : "full_name";
+			const id = mode + ":" + query;
+			if(!query || seen.has(id)) continue;
+			seen.add(id);
+			history.push({ query, mode, at: row.searched_at });
+		}
+		res.json(history);
 	};
 
 	constructInitialsQuery = (initials: string) => {
@@ -284,8 +308,8 @@ export default class PeopleRouter {
 				year: p.year,
 				school: p.school,
 			}));
-		} catch (e) {
-			console.error("Error fetching suggestions from database:", e);
+		} catch {
+			console.error("Error fetching suggestions from database");
 			return [];
 		}
 	};
@@ -312,8 +336,8 @@ export default class PeopleRouter {
 					year: p.year,
 					school: p.school,
 				})));
-			} catch (e) {
-				console.error("Error fetching suggestion for netid:", e);
+			} catch {
+				console.error("Error fetching suggestion for netid");
 				res.status(200).json([]);
 			}
 			return;
@@ -333,7 +357,20 @@ export default class PeopleRouter {
 		const filtersRaw = req.body.filters || {};
 		let excludedFilters: ExcludedFilters;
 		try {
+			validateCities(filtersRaw.city_state);
 			excludedFilters = parseExcludedFilters(req.body.exclude_filters);
+			const names = filtersRaw.name;
+			const initials = filtersRaw.initials;
+			for(const values of [names, initials]) {
+				if(values !== undefined && (!Array.isArray(values) || !values.length || values.length > 10
+					|| values.some(v => typeof v !== "string" || !v.trim() || v.length > 200))) {
+					throw new Error("Expected up to ten search terms");
+				}
+			}
+			if(initials?.some((v: string) => !normalizeInitials(v))) throw new Error("Invalid initials");
+			const useNames = names || excludedFilters.name || (query && searchMode !== "initials");
+			const useInitials = initials || excludedFilters.initials || (query && searchMode === "initials");
+			if((useNames && useInitials) || (query && (names || initials))) throw new Error("Use one name search mode");
 		} catch(error) {
 			res.status(400).send(error instanceof Error ? error.message : "Invalid excluded filters");
 			return;
@@ -363,6 +400,19 @@ export default class PeopleRouter {
 
 		// Private saves are available only to the login session, not directory API keys.
 		const savedOwnerNetid = !req.headers.authorization && req.isAuthenticated() ? req.netid : undefined;
+		const submission = req.body.submission;
+		if(savedOwnerNetid && !listMatches && page === 0 && typeof submission === "string"
+			&& submission.trim() && submission.length <= 200) {
+			try {
+				await DirectoryPerson.sequelize!.query(
+					"INSERT INTO directory_history (netid, term, initials, natural_mode) VALUES ($owner, $term, $initials, $natural)",
+					{ bind: { owner: savedOwnerNetid, term: searchKeys().seal(submission.trim(), savedOwnerNetid),
+						initials: searchMode === "initials", natural: req.body.natural === true } },
+				);
+			} catch {
+				console.error("Could not save private search history");
+			}
+		}
 		const cacheKey = getCacheKey(req.netid, `${searchMode}:${query}`, filtersRaw, excludedFilters, page, pageSize,
 			randomSeed, yalemojiBrowse, restrictBirthdays, savedOwnerNetid);
 		const revision = await this.readRevision();
@@ -425,6 +475,10 @@ export default class PeopleRouter {
 		}
 		where = andWhere(where, buildLocationIncludesWhere(filtersRaw));
 		where = andWhere(where, buildExcludedFiltersWhere(excludedFilters));
+		if(filtersRaw.initials) {
+			where = andWhere(where, { [Op.or]: getFilterValues(filtersRaw, "initials")
+				.map(value => buildInitialsSearch(normalizeInitials(value)!)) });
+		}
 
 		let searchOrder: OrderItem[] | null = null;
 
@@ -466,6 +520,18 @@ export default class PeopleRouter {
 		if(birthdayWhere) where = andWhere(where, birthdayWhere);
 		if(birthDateWhere) where = andWhere(where, birthDateWhere);
 
+		const suggested = getFilterValues(filtersRaw, "suggested").includes("true");
+		if(suggested) {
+			if(!savedOwnerNetid) { sendNoMatches(); return; }
+			where = andWhere(where, { netid: { [Op.ne]: savedOwnerNetid } });
+		}
+		if(getFilterValues(filtersRaw, "has_yalemoji").includes("true")) {
+			where = andWhere(where, Sequelize.where(YALEMOJI_SEARCH_RANK, Op.lt, 2));
+		}
+		if(excludedFilters.has_yalemoji?.length) {
+			where = andWhere(where, Sequelize.where(YALEMOJI_SEARCH_RANK, 2));
+		}
+
 		let hiddenBirthdays = false;
 		// Only the unfiltered Yale College birthday feed may advertise the prompt.
 		if(restrictBirthdays && filtersRaw.school === YALE_COLLEGE
@@ -500,10 +566,30 @@ export default class PeopleRouter {
 			savedOrder = savedNetids;
 		}
 
+		if(excludedFilters.is_saved) {
+			if(!savedOwnerNetid) { sendNoMatches(); return; }
+			const saved = await SavedContactModel.getSavedNetids(savedOwnerNetid);
+			if(saved.length) where = andWhere(where, { netid: { [Op.notIn]: saved } });
+		}
+
 		let people: DirectoryPerson[];
 		try {
+			// Resolve each phrase independently so a strong match for one name
+			// cannot suppress fuzzy matches for another. Union before pagination.
+			for(const [terms, exclude] of [[filtersRaw.name, false], [excludedFilters.name, true]] as const) {
+				if(!terms) continue;
+				const ids = new Set<number>();
+				for(const term of new Set<string>(terms)) {
+					const matches = await findNameSearchIds(DirectoryPerson.sequelize!, term, async (condition, attributes) =>
+						await DirectoryPerson.findAll({
+							where: andWhere(where, condition), attributes, raw: true,
+						}) as unknown as NameSearchCandidate[]);
+					for(const id of matches) ids.add(id);
+				}
+				if(!exclude || ids.size) where = andWhere(where, { id: exclude ? { [Op.notIn]: [...ids] } : { [Op.in]: [...ids] } });
+			}
 			let offset = page * pageSize;
-			const rankResults = !yalemojiBrowse && !listMatches && Boolean(query || isBirthdaySearch
+			const rankResults = !yalemojiBrowse && !listMatches && Boolean(query || isBirthdaySearch || suggested
 				|| (randomSeed === null && !savedOrder && (Object.keys(filtersRaw).length || Object.keys(excludedFilters).length)));
 			const viewer = rankResults ? await this.getSearchViewer(req.netid) : null;
 			if(query && searchMode === "full_name") {
@@ -526,6 +612,8 @@ export default class PeopleRouter {
 					[Sequelize.literal(`md5(concat(${randomSeed}, ':', id))`), "ASC"],
 					["id", "ASC"],
 				];
+			} else if(suggested && rankResults && !query) {
+				searchOrder = [...searchProximity(viewer).sqlOrder(DirectoryPerson.sequelize!), [CARD_SEARCH_RANK, "ASC"], ["id", "ASC"]];
 			} else if(rankResults) {
 				searchOrder = [[CARD_SEARCH_RANK, "ASC"], ...searchProximity(viewer).sqlOrder(DirectoryPerson.sequelize!), ...(searchOrder ?? getInitialsOrder())];
 			}
@@ -545,8 +633,8 @@ export default class PeopleRouter {
 				limit: pageSize,
 				offset,
 			});
-		} catch(e) {
-			console.error(e);
+		} catch {
+			console.error("Error fetching people");
 			res.status(500).send("Error fetching people");
 			return;
 		}
@@ -619,11 +707,12 @@ export default class PeopleRouter {
 			// Legacy two-letter queries use initials even without an explicit mode.
 			const recordedSearchMode = searchMode === "default" && /^[a-z]{2}$/i.test(query) ? "initials" : searchMode;
 			try {
+				const keys = searchKeys();
 				const [logged] = await DirectoryPerson.sequelize!.query<{ age: number }>(
 					"SELECT record_directory_search($netid, $query, $searchMode, $results, $requestHash, $ttl) AS age",
 					{ type: QueryTypes.SELECT, bind: {
-						netid: req.netid, query, searchMode: recordedSearchMode, results: netids,
-						requestHash: createHash("sha256").update(cacheKey).digest("hex"), ttl: SEARCH_CACHE_TTL_MS,
+						netid: req.netid, query: keys.seal(query), searchMode: recordedSearchMode, results: netids,
+						requestHash: keys.requestHash(cacheKey), ttl: SEARCH_CACHE_TTL_MS,
 					} },
 				);
 				// A cold worker inherits the original page's remaining cache lifetime.

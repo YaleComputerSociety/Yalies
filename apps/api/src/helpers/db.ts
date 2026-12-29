@@ -28,6 +28,16 @@ export const SEQUELIZE_DEFINITION_OPTIONS = {
 };
 
 export const RECENTS_SETUP_SQL = `
+	-- Explicit submissions only. Discovery activity also includes prefetched pages.
+	CREATE TABLE IF NOT EXISTS directory_history (
+		netid TEXT NOT NULL,
+		term TEXT NOT NULL,
+		initials BOOLEAN NOT NULL,
+		searched_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	);
+	ALTER TABLE directory_history ADD COLUMN IF NOT EXISTS natural_mode BOOLEAN NOT NULL DEFAULT FALSE;
+	CREATE INDEX IF NOT EXISTS directory_history_owner_time ON directory_history (netid, searched_at DESC);
+
 	CREATE TABLE IF NOT EXISTS recents (
 		id BIGSERIAL PRIMARY KEY,
 		netid VARCHAR(255) NOT NULL,

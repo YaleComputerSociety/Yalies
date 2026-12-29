@@ -4,7 +4,11 @@ import { hashSecret, validateRedirect } from "../build/helpers/oidc/security.js"
 
 // Run after the explicit SQL migration. Never print or accept secrets on the command line.
 const development = process.argv.includes("--development");
-const clientId = process.env.OIDC_CLIENT_ID || "yuttler";
+const majorAudit = process.argv.includes("--majoraudit");
+const clientId = majorAudit ? "majoraudit" : process.env.OIDC_CLIENT_ID || "yuttler";
+if (majorAudit && !process.env.OIDC_CLIENT_REDIRECT_URIS) {
+  throw new Error("Provide the exact MajorAudit callback in OIDC_CLIENT_REDIRECT_URIS");
+}
 const redirects = JSON.parse(process.env.OIDC_CLIENT_REDIRECT_URIS || (development ? '["http://localhost:3001/auth/yalies/callback"]' : "[]"));
 if (!Array.isArray(redirects) || !redirects.length) throw new Error("Set OIDC_CLIENT_REDIRECT_URIS to a JSON array of exact callbacks");
 redirects.forEach(uri => validateRedirect(uri, development));
@@ -19,7 +23,7 @@ try {
   if (existing && !process.argv.includes("--replace")) throw new Error("Client exists. Use --replace explicitly to rotate its secret/update registration");
   await OAuthClient.upsert({
     client_id: clientId,
-    display_name: process.env.OIDC_CLIENT_NAME || "Yuttler",
+    display_name: majorAudit ? "MajorAudit" : process.env.OIDC_CLIENT_NAME || "Yuttler",
     logo_uri: logo,
     redirect_uris: redirects,
     scopes: ["openid", "profile"],

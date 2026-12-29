@@ -1,4 +1,4 @@
-import type { SearchMode } from "@/components/SearchModeToggle";
+export type SearchMode = "full_name" | "natural" | "initials";
 import { splitFilterSelections } from "./filterSelection";
 
 const COLLEGE_EXPAND: Record<string, string> = {
@@ -37,8 +37,8 @@ export function parseSearch(query: string, searchMode: SearchMode, filters: Reco
 	}
 
 	let queryActual = searchWords.join(" ");
-	let resolvedSearchMode = searchMode;
-	if (searchMode === "full_name") {
+	let resolvedSearchMode = searchMode === "natural" ? "full_name" : searchMode;
+	if (searchMode !== "initials") {
 		if (/^[a-z]{2,}\d{1,4}$/i.test(queryActual)) {
 			filterObject.netid = [queryActual];
 			queryActual = "";

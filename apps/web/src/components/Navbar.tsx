@@ -35,7 +35,7 @@ export default function Navbar({
 	const pathname = usePathname();
 	const directoryActive = pathname === "/";
 	const savedActive = pathname === "/saved";
-	const useCompactTopNav = !middleContent && pathname !== "/";
+	const useCompactTopNav = !middleContent;
 	const topNavClassName = useCompactTopNav ? `${styles.navbar_top} ${styles.navbar_top_compact}` : styles.navbar_top;
 
 	useEffect(() => setMenuOpen(false), [pathname]);
@@ -52,6 +52,7 @@ export default function Navbar({
 		setTheme(nextTheme);
 	};
 
+	const showFeelingLucky = false;
 	return (
 		<nav id={styles.navbar}>
 			<div className={topNavClassName}>
@@ -60,7 +61,7 @@ export default function Navbar({
 						<Image width={46} height={46} src="/logo.svg" alt="Yalies logo" />
 						<h2>Yalies</h2>
 					</Link>
-					{onFeelingLucky && (
+					{showFeelingLucky && onFeelingLucky && (
 						<button
 							type="button"
 							className={styles.random_button}

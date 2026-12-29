@@ -75,7 +75,7 @@ export type ApiKey = {
 	key?: string;
 };
 
-export type DirectoryVisibility = { school: boolean; major: boolean; location: boolean };
+export type DirectoryVisibility = { major: boolean; location: boolean };
 
 export type UserProfile = {
 	// Only returned with the owner's full profile.
@@ -89,6 +89,8 @@ export type UserProfile = {
 	classes?: string[];
 	updated_at?: Date;
 };
+
+export type YaleMojiPortrait = { src: string; label: string };
 
 export type YaleMojiAvatar = {
 	version: number;
@@ -120,6 +122,7 @@ export type DataChangeRequest = {
 	target_netid: string;
 	status: "pending" | "approved" | "denied";
 	requested_changes: ReviewChanges & { image?: string };
+	published_major?: string | null;
 	admin_notes?: string;
 	created_at: string;
 	resolved_at?: string;

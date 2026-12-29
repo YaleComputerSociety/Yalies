@@ -1,27 +1,23 @@
 "use client";
 import { API_URL } from "@/consts";
-import { parseSearch } from "@/helpers/searchQuery";
+import { splitFilterSelections } from "@/helpers/filterSelection";
 import Notifications from "@/components/Notifications";
-import PeopleGrid from "@/components/PeopleGrid";
+import { naturalSearch, promptForCard, addTags, type SearchTag, type NameMode } from "@/helpers/naturalSearch";
+import PeopleGrid, { CardFilterContext } from "@/components/PeopleGrid";
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { Person, API, MAX_FILTER_LIST_MATCHES, YALE_COLLEGE } from "yalies-shared";
 import { NavbarContent, useSession } from "@/components/NavigationShell";
-import Filters from "@/components/Filters";
 import AddAllToListButton from "@/components/AddAllToListButton";
 import Splash from "@/components/Splash";
-import Searchbar from "@/components/Searchbar";
-import SearchModeToggle, { type SearchMode } from "@/components/SearchModeToggle";
+import SearchHistory from "@/components/SearchHistory";
+import DirectoryComposer from "@/components/DirectoryComposer";
+import CollegeDeck from "@/components/CollegeDeck";
 import BirthdaySection from "@/components/BirthdaySection";
 import PersonModal from "@/components/PersonModal";
 import MobileLoadingOverlay from "@/components/MobileLoadingOverlay";
-import styles from "./home.module.scss";
-import { sendGAEvent } from "@next/third-parties/google";
 import { getHomeCache, setHomeCache, invalidateHomeCache } from "@/hooks/useHomeCache";
-import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faCaretUp } from "@fortawesome/free-solid-svg-icons";
 import { appendPeopleBatch, orderByPhoto, prepareResults } from "@/helpers/yalemojiOrdering";
 
-const RESULT_LABEL_WORDS = ["students", "people", "Yalies", "bulldogs"];
 const PAGE_SIZE = 20;
 const BIRTHDAY_PAGE_SIZE = 100;
 const BROWSE_RANDOM_SEED_MAX = 2_147_483_646;
@@ -39,11 +35,6 @@ function getRandomBrowseSeed() {
 	return Math.floor(Math.random() * BROWSE_RANDOM_SEED_MAX) + 1;
 }
 
-function getResultsLabel(count: number, label = "Yalies") {
-	if (count === 1) return "Showing 1 Yalie";
-	return `Showing ${count} ${label}`;
-}
-
 function filtersAreDefaultBrowse(filters: Record<string, string[]> | null) {
 	return filters !== null && filters.school?.length === 1 && filters.school[0] === YALE_COLLEGE
 		&& Object.entries(filters).every(([field, values]) => field === "school" || values.length === 0);
@@ -54,8 +45,16 @@ function mergeResults(previous: Person[], batch: Person[]) {
 }
 
 export default function HomePage() {
-	const { isAuthenticated, setAuthenticated, viewerMissingYaleMoji } = useSession();
+	const { isAuthenticated, setAuthenticated, viewerMissingYaleMoji, netid } = useSession();
 	const homeCache = getHomeCache();
+	const [cards, setCards] = useState(false);
+	useEffect(() => {
+		try { setCards(localStorage.getItem("yalies-view") === "cards"); } catch { /* Storage disabled */ }
+	}, []);
+	function chooseView(next: boolean) {
+		setCards(next);
+		try { localStorage.setItem("yalies-view", next ? "cards" : "classic"); } catch { /* Session only */ }
+	}
 
 	const [isUnauthenticated, setUnauthenticated] = useState(false);
 	const [people, setPeople] = useState<Person[]>(homeCache?.people ?? []);
@@ -70,19 +69,21 @@ export default function HomePage() {
 	const [filters, setFilters] = useState<Record<string, string[]> | null>(homeCache?.filters ?? DEFAULT_FILTERS);
 	const [browseSeed, setBrowseSeed] = useState(homeCache?.browseSeed ?? getRandomBrowseSeed());
 
-	const [searchboxText, setSearchboxText] = useState(homeCache?.query ?? "");
+	const [prompt, setPrompt] = useState(homeCache?.prompt ?? "");
+	const [searchboxText, setSearchboxText] = useState(prompt);
 	const [query, setQuery] = useState(homeCache?.query ?? "");
-	const [searchMode, setSearchMode] = useState<SearchMode>(homeCache?.searchMode ?? "full_name");
+	const [searchMode, setSearchMode] = useState<NameMode>(homeCache?.searchMode ?? "full_name");
 	const [isSearching, setIsSearching] = useState(!homeCache);
 	const [searchError, setSearchError] = useState<string | null>(null);
 	const [luckyPerson, setLuckyPerson] = useState<Person | null>(null);
-	const [resultsLabel, setResultsLabel] = useState(getResultsLabel(homeCache?.people.length ?? 0));
+	const [stacked, setStacked] = useState(false);
 	const [isCompact, setIsCompact] = useState<boolean | null>(null);
-	const [compactFiltersOpen, setCompactFiltersOpen] = useState(false);
 	const [listMatches, setListMatches] = useState<{ request: string; count: number; netids: string[] } | null>(null);
 	const filterDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const restoredFromCache = useRef(!!homeCache);
 	const activeSearchRequest = useRef<AbortController | null>(null);
+	const [pinned, setPinned] = useState<Person | null>(null);
+	const pendingSubmission = useRef<{ text: string; query: string } | null>(null);
 	const searchRequestVersion = useRef(0);
 	const birthdayRequestVersion = useRef(0);
 	const previousViewerMissingYaleMoji = useRef(viewerMissingYaleMoji);
@@ -90,10 +91,10 @@ export default function HomePage() {
 	const listMatchRequest = useMemo(() => {
 		const hasSelectedFilter = Object.entries(filters ?? {}).some(([field, values]) =>
 			values.some(value => field !== "school" || value !== YALE_COLLEGE));
-		if(!isAuthenticated || !filters || !hasSelectedFilter) return null;
-		const { queryActual, resolvedSearchMode, filterObject, excludedFilterObject } = parseSearch(query, searchMode, filters);
+		if(!isAuthenticated || !filters || (!hasSelectedFilter && !query)) return null;
+		const { filterObject, excludedFilterObject } = splitFilterSelections(filters);
 		return JSON.stringify({
-			query: queryActual || null, searchMode: resolvedSearchMode, filters: filterObject, exclude_filters: excludedFilterObject,
+			query: query || null, searchMode, filters: filterObject, exclude_filters: excludedFilterObject,
 		});
 	}, [filters, isAuthenticated, query, searchMode]);
 
@@ -124,12 +125,10 @@ export default function HomePage() {
 	}, [listMatchRequest]);
 
 	useEffect(() => {
-		const label = RESULT_LABEL_WORDS[Math.floor(Math.random() * RESULT_LABEL_WORDS.length)];
-		setResultsLabel(getResultsLabel(people.length, label));
-	}, [people.length]);
-
-	useEffect(() => {
-		const updateCompact = () => setIsCompact(window.innerWidth <= 1024);
+		const updateCompact = () => {
+			setIsCompact(window.innerWidth <= 1024);
+			setStacked(window.innerWidth <= 540);
+		};
 		updateCompact();
 		window.addEventListener("resize", updateCompact);
 		return () => window.removeEventListener("resize", updateCompact);
@@ -146,13 +145,13 @@ export default function HomePage() {
 		const requestVersion = ++searchRequestVersion.current;
 		let response;
 
-		const { queryActual, resolvedSearchMode, filterObject, excludedFilterObject } = parseSearch(query, searchMode, filters);
+		const { filterObject, excludedFilterObject } = splitFilterSelections(filters);
 
-		if (currentPage === 0) {
-			setIsSearching(true);
-		}
+		setIsSearching(true);
 		setSearchError(null);
-		const yalemojiBrowse = query.length === 0 && queryActual.length === 0 && filtersAreDefaultBrowse(filters);
+		const submission = currentPage === 0 && pendingSubmission.current?.query === query ? pendingSubmission.current.text.trim() : "";
+		pendingSubmission.current = null;
+		const yalemojiBrowse = query.length === 0 && filtersAreDefaultBrowse(filters);
 
 		try {
 			response = await fetch(`${API_URL}${API.people}`, {
@@ -162,8 +161,9 @@ export default function HomePage() {
 					"Content-Type": "application/json",
 				},
 				body: JSON.stringify({
-					query: queryActual.length > 0 ? queryActual : null,
-					searchMode: resolvedSearchMode,
+					...(submission && { submission, natural: true }),
+					query: query.length > 0 ? query : null,
+					searchMode,
 					filters: filterObject,
 					exclude_filters: excludedFilterObject,
 					page: currentPage,
@@ -220,10 +220,13 @@ export default function HomePage() {
 			setIsSearching(false);
 			return;
 		}
-		const results = await prepareResults(newPeople, controller.signal);
+		const prepared = await prepareResults(newPeople, controller.signal);
+		const results = filters.suggested?.length ? newPeople : prepared;
 		if(controller.signal.aborted || requestVersion !== searchRequestVersion.current) return;
-		setPeople(previous => mergeResults(currentPage === 0 ? [] : previous, results));
+		setPeople(previous => currentPage === 0 ? results : filters.suggested?.length
+			? appendPeopleBatch(previous, results) : mergeResults(previous, results));
 		setCurrentPage((prev) => prev + 1);
+		setHasReachedEnd(newPeople.length < PAGE_SIZE);
 		setIsSearching(false);
 
 		if(newPeople.length === PAGE_SIZE) {
@@ -232,8 +235,8 @@ export default function HomePage() {
 				credentials: "include",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
-					query: queryActual.length > 0 ? queryActual : null,
-					searchMode: resolvedSearchMode,
+					query: query.length > 0 ? query : null,
+					searchMode,
 					filters: filterObject,
 					exclude_filters: excludedFilterObject,
 					page: currentPage + 1,
@@ -325,13 +328,14 @@ export default function HomePage() {
 				hasHiddenBirthdays,
 				filters,
 				query,
+				prompt,
 				searchMode,
 				currentPage,
 				hasReachedEnd,
 				browseSeed,
 			});
 		}
-	}, [people, birthdayPeople, birthdaySeed, hasHiddenBirthdays, filters, query, searchMode, currentPage, hasReachedEnd, browseSeed, isSearching]);
+	}, [people, birthdayPeople, birthdaySeed, hasHiddenBirthdays, filters, prompt, query, searchMode, currentPage, hasReachedEnd, browseSeed, isSearching]);
 
 	if(isUnauthenticated) {
 		return (
@@ -344,20 +348,26 @@ export default function HomePage() {
 
 	const filtersAreDefault = filtersAreDefaultBrowse(filters);
 	const activeListMatches = listMatches?.request === listMatchRequest ? listMatches : null;
-	const addAllToList = listMatchRequest && (!activeListMatches || activeListMatches.count <= MAX_FILTER_LIST_MATCHES)
-		? <AddAllToListButton key={listMatchRequest} netids={activeListMatches?.netids ?? null} />
-		: null;
+	const canAdd = searchboxText === prompt && activeListMatches && activeListMatches.count <= MAX_FILTER_LIST_MATCHES;
+	const addAllToList = <AddAllToListButton key={listMatchRequest} netids={canAdd ? activeListMatches.netids : null} />;
 
 	const visibleBirthdays = viewerMissingYaleMoji
 		? birthdayPeople.filter(person => person.yalemoji?.png_url || person.yalemoji_background_url)
 		: birthdayPeople;
-	const showBirthdays = filtersAreDefault && query.length === 0 && (birthdayPeople.length > 0 || hasHiddenBirthdays);
+	const browsing = filtersAreDefault && query.length === 0;
+	const showBirthdays = browsing && (birthdayPeople.length > 0 || hasHiddenBirthdays);
 
-	const onQueryChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-		setSearchboxText(e.target.value);
-	};
-
-	const onSubmit = () => {
+	const runSearch = (text: string, pin: Person | null = null) => {
+		const parsed = naturalSearch(text);
+		if(parsed.issue) { setSearchboxText(text); return; }
+		invalidateHomeCache();
+		pendingSubmission.current = parsed.marks.length ? { text: parsed.history, query: parsed.text } : null;
+		setPrompt(text);
+		setSearchboxText(text);
+		setPinned(pin);
+		setSearchMode(parsed.mode);
+		setFilters(addTags(DEFAULT_FILTERS, parsed.tags));
+		setQuery(parsed.text);
 		setIsSearching(true);
 		activeSearchRequest.current?.abort();
 		searchRequestVersion.current++;
@@ -365,22 +375,7 @@ export default function HomePage() {
 		setHasReachedEnd(false);
 		setCurrentPage(0);
 		setBrowseSeed(getRandomBrowseSeed());
-		setQuery(searchboxText);
-		sendGAEvent("event", "search", { query: searchboxText });
-	}
-
-	const onSearchModeChange = (mode: SearchMode) => {
-		if (mode === searchMode) return;
-		setIsSearching(true);
-		invalidateHomeCache();
-		activeSearchRequest.current?.abort();
-		searchRequestVersion.current++;
-		setPeople([]);
-		setHasReachedEnd(false);
-		setCurrentPage(0);
 		setSearchError(null);
-		setQuery("");
-		setSearchMode(mode);
 	};
 
 	const onFeelingLucky = () => {
@@ -390,168 +385,49 @@ export default function HomePage() {
 		if(person) setLuckyPerson(person);
 	};
 
-	const setFilterValues = (updates: Record<string, string[]>) => {
-		setIsSearching(true);
-		activeSearchRequest.current?.abort();
-		searchRequestVersion.current++;
-		setPeople([]);
-		setHasReachedEnd(false);
-		setCurrentPage(0);
-		setBrowseSeed(getRandomBrowseSeed());
-		setFilters((previous) => ({ ...previous, ...updates }));
+	const filterFromCard = (person: Person, tag: SearchTag) => {
+		runSearch(promptForCard(prompt, tag), person);
+		window.scrollTo({ top: 0, behavior: "instant" });
 	};
-	const setFilterValue = (key: string, newValue: string[]) => setFilterValues({ [key]: newValue });
-
-	const renderSearchbar = (wrapperClassName?: string) => (
-		<Searchbar
-			isSearching={isSearching}
-			autoFocus
-			enableShortcut
-			placeholder={searchMode === "initials" ? "Search by initials" : "Search Yalies"}
-			value={searchboxText}
-			onChange={onQueryChange}
-			onClear={() => {
-				if (!query) {
-					setSearchboxText("");
-					return;
-				}
-				setIsSearching(true);
-				activeSearchRequest.current?.abort();
-				searchRequestVersion.current++;
-				setSearchboxText("");
-				setQuery("");
-				setPeople([]);
-				setHasReachedEnd(false);
-				setCurrentPage(0);
-				setBrowseSeed(getRandomBrowseSeed());
-			}}
-			onSubmit={onSubmit}
-			wrapperClassName={wrapperClassName}
-		/>
-	);
-
-	const reset = () => {
-		setIsSearching(true);
-		activeSearchRequest.current?.abort();
-		searchRequestVersion.current++;
-		setPeople([]);
-		setHasReachedEnd(false);
-		setCurrentPage(0);
-		setBrowseSeed(getRandomBrowseSeed());
-		setFilters(DEFAULT_FILTERS);
-		setQuery("");
-		setSearchboxText("");
-		setSearchError(null);
-	};
-
-	const searchWithFilters = (
-		<div className={styles.search_with_filters}>
-			<div className={styles.search_row}>
-				{renderSearchbar(styles.desktop_searchbar)}
-				<SearchModeToggle value={searchMode} onChange={onSearchModeChange} />
-			</div>
-			<Filters
-				filters={filters || {}}
-				setFilterValue={setFilterValue}
-				setFilterValues={setFilterValues}
-				reset={reset}
-				filtersAreDefault={filtersAreDefault}
-				open={true}
-				action={addAllToList}
-			/>
-		</div>
-	);
-
-	const compactSearchPanel = (
-		<div className={styles.compact_search_panel}>
-			<div className={`${styles.compact_card} ${styles.compact_card_ready}`}>
-				<div className={styles.compact_header}>
-					<div className={styles.compact_actions}>
-						<button
-							type="button"
-							className={styles.compact_reset}
-							onClick={reset}
-							disabled={filtersAreDefault}
-						>
-							Reset filters
-						</button>
-						{addAllToList}
-						<button
-							type="button"
-							className={`${styles.compact_toggle} ${compactFiltersOpen ? styles.open : ""}`}
-							onClick={() => setCompactFiltersOpen((open) => !open)}
-							aria-label={compactFiltersOpen ? "Hide filters" : "Show filters"}
-							aria-expanded={compactFiltersOpen}
-						>
-							<FontAwesomeIcon icon={faCaretUp} />
-						</button>
-					</div>
-					<span className={styles.compact_results}>
-						{isSearching ? "Searching..." : resultsLabel}
-					</span>
-				</div>
-				<div className={styles.compact_search}>
-					{renderSearchbar(styles.compact_searchbar)}
-					<SearchModeToggle value={searchMode} onChange={onSearchModeChange} />
-				</div>
-				<div className={`${styles.compact_filters} ${compactFiltersOpen ? styles.compact_filters_open : ""}`} aria-hidden={!compactFiltersOpen}>
-					<Filters
-						filters={filters || {}}
-						setFilterValue={setFilterValue}
-						setFilterValues={setFilterValues}
-						reset={reset}
-						filtersAreDefault={filtersAreDefault}
-						open={compactFiltersOpen}
-					/>
-				</div>
-			</div>
-		</div>
-	);
-
-	const compactSearchPlaceholder = (
-		<div className={styles.compact_search_panel} aria-hidden="true">
-			<div className={styles.compact_card}>
-				<div className={`${styles.compact_header} ${styles.placeholder_header}`}>
-					<span className={styles.placeholder_actions} />
-					<span className={styles.placeholder_count} />
-				</div>
-				<div className={styles.compact_search}>
-					<div className={`${styles.compact_searchbar} ${styles.placeholder_search}`} />
-					<div className={styles.placeholder_modes} />
-				</div>
-				<div className={styles.compact_filters} />
-			</div>
-		</div>
-	);
-
+	const visiblePeople = pinned ? [pinned, ...people.filter(person => pinned.netid
+		? person.netid !== pinned.netid : pinned.upi == null || person.upi !== pinned.upi)] : people;
+	const suggested = Boolean(filters?.suggested?.length);
 	return (
 		<>
 			<MobileLoadingOverlay ready={isCompact !== null && !isSearching} />
-			<NavbarContent
-				// Keep desktop controls mounted from the first paint; CSS hides them on compact screens.
-				middleContent={isCompact !== true ? searchWithFilters : undefined}
-				searchStatus={isCompact !== true ? (isSearching ? "Searching..." : resultsLabel) : undefined}
-				onLogoClick={reset}
-				onFeelingLucky={onFeelingLucky}
-			/>
+			<NavbarContent onLogoClick={() => runSearch("")} onFeelingLucky={onFeelingLucky} />
 			<Notifications />
-			{isCompact === null ? compactSearchPlaceholder : isCompact && compactSearchPanel}
+			<DirectoryComposer submitted={prompt === searchboxText} value={searchboxText} change={value => {
+				if(!value && prompt) runSearch("");
+				else setSearchboxText(value);
+			}} submit={runSearch} busy={isSearching} addAll={addAllToList}>
+				{netid && <SearchHistory key={netid} repeat={(text, mode) => runSearch(mode === "initials" ? "initials " + text : text)} />}
+				<button onClick={() => chooseView(!cards)}>{cards ? "Classic" : "Cards"}</button>
+				{pinned && <button onClick={() => setPinned(null)}>Unpin {pinned.first_name}</button>}
+				<a href="/whats-new">What’s new</a>
+			</DirectoryComposer>
 			{searchError && (
 				<div style={{ textAlign: "center", padding: "20px", color: "#dc3545" }}>
 					{searchError}
 				</div>
 			)}
-			{showBirthdays && <BirthdaySection
-				people={visibleBirthdays}
-				hasHiddenPeople={hasHiddenBirthdays}
-			/>}
-			<PeopleGrid
-				people={people}
-				loadMoreFunction={getPeople}
-				hasReachedEnd={hasReachedEnd}
-				isSearching={isSearching}
-				sectionTitle={showBirthdays ? "Some Cool People" : undefined}
-			/>
+			<CardFilterContext.Provider value={filterFromCard}>
+				{showBirthdays && <BirthdaySection
+					cards={cards}
+					people={visibleBirthdays}
+					hasHiddenPeople={hasHiddenBirthdays}
+				/>}
+				{cards && browsing && netid && <CollegeDeck key={netid} netid={netid} seed={birthdaySeed} />}
+				<PeopleGrid
+					key={pinned?.netid ?? "directory"}
+					layout={!cards ? "classic" : pinned ? "deck" : !browsing && !suggested ? "years" : stacked ? "deck" : "portrait"}
+					people={visiblePeople}
+					loadMoreFunction={getPeople}
+					hasReachedEnd={hasReachedEnd}
+					isSearching={isSearching}
+					sectionTitle={pinned ? "Similar people" : suggested ? "People you might know" : browsing ? "Across Yale" : undefined}
+				/>
+			</CardFilterContext.Provider>
 			{luckyPerson && (
 				<PersonModal
 					person={luckyPerson}

@@ -29,6 +29,7 @@ const reviewSource = `FROM data_change_request dcr
 			AND (value #>> '{}') ~ '[^[:space:]]'
 	) review ON review.requested_changes IS NOT NULL`;
 const reviewColumns = `dcr.id, dcr.requester_netid, dcr.target_netid, dcr.status, review.requested_changes,
+	dcr.requested_changes->>'published_major' AS published_major,
 	dcr.admin_notes, dcr.created_at, dcr.resolved_at, dcr.resolved_by`;
 
 function bucketObjectFromUrl(url: unknown): string | null {
@@ -344,7 +345,7 @@ export default class DatabaseRouter {
 					const netid = "netid" in replacements ? replacements.netid as string | null : before.netid;
 					const fields = await saveDirectoryOverrides(sql, transaction, netid, edits);
 					if ("address" in edits) {
-						const location = directoryLocation(edits.address, fields);
+						const location = directoryLocation(edits.address, fields, before);
 						for (const key of ["address_state", "address_country"] as const) {
 							if (!(key in replacements)) sets.push(`${key} = :${key}`);
 							replacements[key] = location[key];
@@ -549,8 +550,8 @@ export default class DatabaseRouter {
 
 			send({ type: "progress", message: "Fetching all addresses..." });
 
-			const rows = await sequelize.query<{ id: number; address: string | null; version: string; fields: DirectoryOverrides | null }>(
-				`SELECT p.id, p.address, p.xmin::text AS version, o.fields FROM person p
+			const rows = await sequelize.query<DirectoryOverrides & { id: number; version: string; fields: DirectoryOverrides | null }>(
+				`SELECT p.id, p.address, p.address_state, p.address_country, p.xmin::text AS version, o.fields FROM person p
 				LEFT JOIN directory_override o ON o.netid = LOWER(TRIM(p.netid))`,
 				{ type: QueryTypes.SELECT },
 			);
@@ -569,7 +570,7 @@ export default class DatabaseRouter {
 				const batch = rows.slice(i, i + BATCH_SIZE);
 
 				for (const row of batch) {
-					const { address_state, address_country } = directoryLocation(row.address, row.fields ?? {});
+					const { address_state, address_country } = directoryLocation(row.address, row.fields ?? {}, row);
 					// Skip a stale snapshot if an admin or import updated the person during this batch.
 					const [, affected] = await sequelize.query(
 						"UPDATE person SET address_state = :state, address_country = :country WHERE id = :id AND xmin::text = :version",
@@ -708,14 +709,15 @@ export default class DatabaseRouter {
 				// a replacement photo URL from the reviewer.
 				const changes: Record<string, string | null> = {};
 				if (modified_changes !== undefined) {
-					if (!modified_changes || typeof modified_changes !== "object" || Array.isArray(modified_changes)) {
+					if (!modified_changes || typeof modified_changes !== "object" || Array.isArray(modified_changes) ||
+						!Object.keys(modified_changes).length) {
 						await transaction.rollback();
 						transaction = undefined;
 						res.status(400).send("Expected text changes");
 						return;
 					}
 					for (const [key, value] of Object.entries(modified_changes)) {
-						if (!isReviewField(key) || request.requested_changes.image || (value !== null &&
+						if (!isReviewField(key) || !Object.hasOwn(request.requested_changes, key) || (value !== null &&
 							(typeof value !== "string" || value.trim().length > PROFILE_TEXT_LIMIT || value.includes("\0")))) {
 							await transaction.rollback();
 							transaction = undefined;
@@ -724,8 +726,9 @@ export default class DatabaseRouter {
 						}
 						changes[key] = value?.trim() || null;
 					}
+				} else {
+					Object.assign(changes, reviewText(request.requested_changes));
 				}
-				if (!Object.keys(changes).length) Object.assign(changes, reviewText(request.requested_changes));
 
 				const invalidNames = blankReviewNames(changes);
 				if (invalidNames.length) {
@@ -776,8 +779,8 @@ export default class DatabaseRouter {
 						priorApprovedPhotoObject = currentObject;
 					}
 				} else {
-					const people = await sequelize.query<{ netid: string }>(
-						"SELECT netid FROM person WHERE netid = :netid FOR UPDATE",
+					const people = await sequelize.query<DirectoryOverrides>(
+						"SELECT address_state, address_country FROM person WHERE netid = :netid FOR UPDATE",
 						{ type: QueryTypes.SELECT, replacements: { netid: request.target_netid }, transaction },
 					);
 					if (people.length !== 1) {
@@ -787,7 +790,7 @@ export default class DatabaseRouter {
 						return;
 					}
 					const fields = await saveDirectoryOverrides(sequelize, transaction, request.target_netid, changes);
-					if ("address" in changes) Object.assign(changes, directoryLocation(changes.address, fields));
+					if ("address" in changes) Object.assign(changes, directoryLocation(changes.address, fields, people[0]));
 				}
 
 				const sets = Object.keys(changes)

@@ -730,6 +730,12 @@ export default function DatabasePage() {
 										</span>
 									</div>
 									<div className={styles.requestChanges}>
+										{req.published_major && (
+											<div className={styles.changeRow}>
+												<span className={styles.changeField}>Major at submission (already saved)</span>
+												<span className={styles.changeValue}>{req.published_major}</span>
+											</div>
+										)}
 										{typeof req.requested_changes.image === "string" && (
 											<div className={styles.requestPhotoSummary}>
 												<img src={req.requested_changes.image} alt="Proposed profile photo" />
@@ -1359,6 +1365,7 @@ function ReviewRequestModal({
 				<div className={styles.requestMeta}>
 					<span><strong>From:</strong> {request.requester_name || request.requester_netid}</span>
 					<span><strong>NetID:</strong> {request.requester_netid}</span>
+					{request.published_major && <span>Major already saved at submission: <strong>{request.published_major}</strong></span>}
 					<span><strong>Submitted:</strong> {new Date(request.created_at).toLocaleString()}</span>
 				</div>
 

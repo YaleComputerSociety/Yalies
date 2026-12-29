@@ -1,12 +1,41 @@
 # Deployment
 
-Deployment remains manual. CI runs checks only.
+## Automatic delivery
+
+Pull requests run the checks in `.github/workflows/checks.yml`. A push to `main` runs the
+same checks, then deploys the public API and the website when the repository variable
+`PRODUCTION_CD` is `enabled`. The admin dashboard is still deployed by hand (see below).
+
+The deploy job saves rollback state, releases the API, checks it, then releases the website.
+A failed release command or smoke check restores both services. It skips the release if `main`
+has moved on, because the newer commit has its own run.
+
+Dependencies, API container layers and the Next.js build are cached. The first run after a
+lockfile change is slower.
+
+One-time setup, by a Google Cloud owner who is also a repository admin:
+
+```sh
+bash scripts/deploy/setup-github.sh
+gh variable set PRODUCTION_CD --body enabled
+```
+
+The script creates a deploy service account with keyless sign-in limited to this workflow on
+`main`, the `SEARCH_LOG_KEY` secret and the GitHub `production` environment. The deploy account
+can act as the runtime account, so treat changes to the workflow and deploy scripts as
+production access. To require approval for each release, add reviewers to that environment.
+
+Pause delivery with `gh variable set PRODUCTION_CD --body disabled`. Do this before a manual
+recovery. If a run is cancelled, times out or fails to roll back, download its rollback
+artifact, extract it and pass the timestamped directory to the rollback command below.
+Hosting backups expire after 30 days. Database migrations and OIDC registration are never
+part of delivery.
 
 ## Packaging
 
 Run from the repository root with Node from `.nvmrc`. Commit new deployment inputs before packaging: `scripts/deploy/stage.mjs` copies tracked source files from the working tree into a temporary directory and excludes local config and generated output.
 
-- API: `bash scripts/deploy/api.sh`. Stages the workspace, builds `apps/api/Dockerfile`, deploys Cloud Run, then sends traffic to the latest revision.
+- API: `bash scripts/deploy/api.sh`. Stages the workspace, builds `apps/api/Dockerfile`, deploys Cloud Run, then sends traffic to the latest revision. Set `API_IMAGE` to deploy an image that is already pushed.
 - Web: `bash scripts/deploy/web.sh`. Stages the workspace, installs from the root lockfile, packs shared code into a tarball, and gives Firebase an isolated frontend source directory. The standalone package keeps the frontend versions from the root lockfile. Only the staged manifest changes; its Node engine is normalized to `22` for Firebase Functions. The API origin is explicitly `https://api.yalies.io`.
 - Preview: `PREVIEW_ENV_FILE=/private/path/runtime.json bash deploy/preview/deploy.sh`. Uses the development database and rejects a production target. See [preview notes](../deploy/preview/README.md).
 
@@ -122,3 +151,22 @@ Preserved refs for this handoff:
 The original local `main` and refactor have unrelated histories. Do not assume
 a fast-forward push is possible. Inspect the current remote state and preserve
 any remote work before deciding how to replace its branch.
+
+## Search privacy rollout
+
+Generate a dedicated 32-byte random SEARCH_LOG_KEY (64 hex characters) in Secret Manager
+and mount the same pinned version on every API instance. Without it, workers encrypt with
+temporary keys, so recovery and cross-worker deduplication are unavailable. The API sees
+plaintext to perform the search. Only stored query text is encrypted. Discovery counts
+still use viewer and result NetIDs, timestamps and search modes. No query text is sent to GA.
+
+After all old writers have stopped, run the following once against the intended database.
+This permanently removes legacy search activity, including its contribution to weekly discovery
+counts. It preserves encrypted records from the new deployment. No startup or CI job deletes data.
+
+```sh
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/migrations/reset-legacy-searches.sql
+```
+
+Backups and analytics are separate. The private history window is a read restriction only.
+Encrypted entries remain in PostgreSQL beyond 24 hours.
