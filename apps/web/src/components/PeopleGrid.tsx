@@ -162,7 +162,10 @@ export default function PeopleGrid({
 				</div>
 			)}
 			{layout === "deck" ? (
-				<CardDeck title={sectionTitle!}>{peopleElems}{endCard}</CardDeck>
+				<>
+					{(people.length > 0 || endCard) && <CardDeck title={sectionTitle!}>{peopleElems}{endCard}</CardDeck>}
+					{!hasReachedEnd && !isSearching && <button className={styles.more} onClick={loadMoreFunction}>Load more cards</button>}
+				</>
 			) : layout === "years" ? (
 				<>
 					{Array.from(groups, ([title, cards]) => <CardDeck key={title} title={title}>{cards}</CardDeck>)}

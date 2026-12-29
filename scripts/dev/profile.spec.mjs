@@ -391,9 +391,20 @@ for (const [width, columns] of [[390, 1], [900, 3], [1280, 4]]) {
     const box = await cards.first().boundingBox();
     expect(box.width / box.height).toBeCloseTo(53.98 / 85.6, 2);
     expect((await birthdays.boundingBox()).width).toBeCloseTo(columns * box.width + (columns - 1) * 16, 0);
+    if (columns === 1) {
+      const behind = await cards.nth(1).boundingBox();
+      expect(behind.y).toBeLessThan(box.y);
+      expect(behind.width).toBeLessThan(box.width);
+      expect(behind.x).toBeLessThan(box.x + box.width);
+      await expect(birthdays.getByText("1 / 2")).toBeVisible();
+    }
     const next = birthdays.getByRole("button", { name: /Next cards/ });
     await next.click();
     await expect(next).toBeDisabled();
+    if (columns === 1) {
+      await expect(birthdays.getByText("2 / 2")).toBeVisible();
+      expect((await cards.nth(1).boundingBox()).width).toBeCloseTo(box.width, 0);
+    }
     await birthdays.getByRole("button", { name: /Previous cards/ }).click();
     await expect(next).toBeEnabled();
     const input = page.getByPlaceholder("Search Yalies");

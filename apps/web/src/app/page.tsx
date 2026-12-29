@@ -86,6 +86,7 @@ export default function HomePage() {
 	const [searchError, setSearchError] = useState<string | null>(null);
 	const [luckyPerson, setLuckyPerson] = useState<Person | null>(null);
 	const [resultsLabel, setResultsLabel] = useState(getResultsLabel(homeCache?.people.length ?? 0));
+	const [stacked, setStacked] = useState(false);
 	const [isCompact, setIsCompact] = useState<boolean | null>(null);
 	const [compactFiltersOpen, setCompactFiltersOpen] = useState(false);
 	const [listMatches, setListMatches] = useState<{ request: string; count: number; netids: string[] } | null>(null);
@@ -139,7 +140,10 @@ export default function HomePage() {
 	}, [people.length]);
 
 	useEffect(() => {
-		const updateCompact = () => setIsCompact(window.innerWidth <= 1024);
+		const updateCompact = () => {
+			setIsCompact(window.innerWidth <= 1024);
+			setStacked(window.innerWidth <= 540);
+		};
 		updateCompact();
 		window.addEventListener("resize", updateCompact);
 		return () => window.removeEventListener("resize", updateCompact);
@@ -573,7 +577,8 @@ export default function HomePage() {
 			/>}
 			{cards && browsing && netid && <CollegeDeck key={netid} netid={netid} seed={birthdaySeed} />}
 			<PeopleGrid
-				layout={!cards ? "classic" : browsing ? "portrait" : "years"}				people={people}
+				layout={!cards ? "classic" : !browsing ? "years" : stacked ? "deck" : "portrait"}
+				people={people}
 				loadMoreFunction={getPeople}
 				hasReachedEnd={hasReachedEnd}
 				isSearching={isSearching}
