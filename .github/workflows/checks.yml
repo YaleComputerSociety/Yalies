@@ -52,3 +52,47 @@ jobs:
           npm run test:cards -w yalies-web
           npx playwright install --with-deps --only-shell chromium
           npm run test:profile:ui
+
+  deploy:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.PRODUCTION_CD == 'enabled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    environment: production
+    concurrency:
+      group: yalies-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: npm install --global firebase-tools@15.22.3
+      - name: Reject stale releases after approval
+        run: test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Back up hosting and traffic
+        run: bash scripts/deploy/continue-with-yalies.sh checkpoint
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rollback-${{ github.sha }}-${{ github.run_attempt }}
+          path: .config/continue-with-yalies/checkpoints/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30
+      - name: Release and verify
+        run: |
+          set -euo pipefail
+          trap 'bash scripts/deploy/continue-with-yalies.sh rollback || echo "::error::Rollback failed, restore from checkpoint artifact"' ERR
+          bash scripts/deploy/api.sh
+          curl -fsS --retry 3 https://api.yalies.io/v3/ping | grep -qx pong
+          curl -fsS --retry 3 https://api.yalies.io/v3/filters | jq -e 'type == "object"' >/dev/null
+          bash scripts/deploy/web.sh
+          curl -fsS --retry 3 https://yalies.io/whats-new >/dev/null

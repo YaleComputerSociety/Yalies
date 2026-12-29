@@ -1,6 +1,23 @@
 # Deployment
 
-Deployment remains manual. CI runs checks only.
+Production delivery is off by default. Pull requests only run checks.
+To enable delivery after successful main pushes:
+
+1. Protect main and the GitHub production environment. Restrict deployments to main,
+   require an independent reviewer and protect changes to workflows and deploy scripts.
+2. Set up Google Workload Identity Federation restricted to this repository, main,
+   the checks workflow and production environment. Grant the deploy identity only
+   the Cloud Run source build, service account impersonation, traffic, service policy,
+   Firebase Hosting and framework deployment permissions needed by the scripts below.
+   Set environment variables GCP_WIF_PROVIDER and GCP_DEPLOY_ACCOUNT in GitHub Actions.
+3. Provision SEARCH_LOG_KEY on the API service first. Verify the scripts and rollback
+   with equivalent staging resources before setting repository variable PRODUCTION_CD
+   to enabled. No database migration or OIDC registration is part of delivery.
+4. Review the SHA before approval. The job captures rollback state before deploying.
+   A release command or smoke check failure triggers rollback. If cancelled, timed out,
+   or rollback fails, download the rollback artifact, extract it and use the timestamped
+   directory with the rollback command below. Verify both services and CAS manually.
+   Hosting backups expire after 30 days. Disable PRODUCTION_CD before manual recovery.
 
 ## Packaging
 
