@@ -4,32 +4,41 @@
 	box-sizing: border-box;
 	width: min(760px, 100% - 32px);
 	margin: 22px auto;
-	padding: 8px 10px;
+	padding: 6px 7px 6px 16px;
 	border: 1px solid var(--color-border);
-	border-radius: 21px;
+	border-radius: 14px;
 	background: var(--color-surface);
 	color: var(--color-text);
 	box-shadow: var(--shadow-md);
 	&:focus-within { border-color: var(--color-primary-light); }
-	&[aria-busy="true"] .search { color: var(--color-primary); }
 }
 
-.search, .clear, .options summary {
+.tool {
+	flex: none;
 	display: grid;
 	place-items: center;
-	height: 38px;
-	width: 32px;
+	width: 36px;
+	height: 36px;
 	padding: 0;
 	border: none;
-	border-radius: 12px;
+	border-radius: 9px;
 	background: transparent;
-	cursor: pointer;
 	color: var(--color-text-secondary);
+	cursor: pointer;
+	svg {
+		width: 21px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+	&:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 	&:hover { color: var(--color-primary); background: var(--color-surface-active); }
-	svg { width: 21px; }
+	&[data-filled] svg { transform: rotate(45deg); }
+	&[aria-expanded="true"] svg { transform: rotate(180deg); }
 }
-.clear { font-size: 23px; }
-.body { position: relative; flex: 1; min-width: 0; font-size: 17px; line-height: 1.9; }
+.body { position: relative; flex: 1; min-width: 0; margin: 3px 4px 3px 0; font-size: 17px; line-height: 1.9; }
 .hint {
 	position: absolute;
 	inset: 0;
@@ -63,38 +72,50 @@
 		}
 	}
 }
-.options {
-	position: relative;
-	summary { list-style: none; letter-spacing: 1px; }
-	summary::-webkit-details-marker { display: none; }
-}
-.menu {
-	position: absolute;
-	z-index: 100;
-	top: calc(100% + 12px);
-	right: -10px;
-	min-width: 176px;
+// Opens below the search line by growing the composer.
+.drawer {
 	display: grid;
-	background: var(--color-surface);
-	border-radius: 16px;
-	border: 1px solid var(--color-border);
-	box-shadow: var(--shadow-lg);
-	padding: 6px;
-	> button, > a {
-		cursor: pointer;
-		background: transparent;
+	grid-template-rows: 0fr;
+	visibility: hidden;
+	&[data-open] { grid-template-rows: 1fr; visibility: visible; }
+}
+.options {
+	min-height: 0;
+	overflow: hidden;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0 4px;
+	margin-left: -10px;
+	> button, > a, > div > button {
+		box-sizing: border-box;
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		min-height: 36px;
+		margin: 6px 0 2px;
+		padding: 8px 12px;
 		border: none;
-		border-radius: 10px;
+		border-radius: 9px;
+		background: transparent;
 		color: var(--color-text);
-		padding: 12px;
 		font: inherit;
-		text-align: left;
+		font-size: 14px;
+		font-weight: 500;
 		text-decoration: none;
-		&:hover { background: var(--color-muted); }
+		cursor: pointer;
+		&:hover:not(:disabled) { background: var(--color-muted); }
+		&:disabled { color: var(--color-text-secondary); cursor: default; }
+		&:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 	}
+	> div { align-items: center; }
+	// Keep the "added to list" message in the row, where the drawer cannot clip it.
+	> div > [role="status"]:not(:empty) { position: static; margin: 6px 6px 2px; }
 }
 @media (prefers-reduced-motion: no-preference) {
 	.hint { animation: appear .32s ease-out; }
+	.tool svg { transition: transform .25s cubic-bezier(.22, 1, .36, 1); }
+	.drawer { transition: grid-template-rows .25s cubic-bezier(.22, 1, .36, 1), visibility .25s; }
 	.editor span[data-enter] {
 		animation: underline .22s ease-out;
 		&[data-excluded] { animation: strike .35s ease-out; }
@@ -109,28 +130,17 @@
 	to { background-size: 100% 2px, 100% 2px; }
 }
 @media (max-width: 540px) {
-	.composer { margin: 14px auto; padding: 6px; }
-	.body { font-size: 16px; }
+	.composer { margin: 14px auto; padding: 6px 6px 6px 14px; }
+	.body { font-size: 16px; margin-block: 4px; }
 }
 
-.line, .actions, .popup > div {
+.line, .popup > div {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: 4px;
 }
-.actions {
-	margin: 7px 4px 2px;
-	padding-top: 8px;
-	border-top: 1px solid var(--color-border);
-	> div > button {
-		background: transparent;
-		border: none;
-		font-size: 14px;
-		min-height: 36px;
-	}
-}
-.go, .popup button {
+.popup button {
 	font: inherit;
 	font-size: 14px;
 	font-weight: 600;
@@ -169,7 +179,7 @@
 }
 .popup {
 	box-sizing: border-box;
-	z-index: 1100;
+	z-index: 2100; // Above the sticky navbar, which can hold the search.
 	padding: 12px;
 	border: 1px solid color-mix(in srgb, var(--color-border) 75%, white);
 	border-radius: 17px;
@@ -207,7 +217,6 @@
 }
 .icon b { font-size: .8em; letter-spacing: -.05em; }
 .issue { margin: 6px 10px; font-size: 14px; color: var(--color-text-secondary); }
-.go:disabled { opacity: .55; cursor: default; }
 
 .yalemoji {
 	display: inline-block;
@@ -215,4 +224,32 @@
 	height: 1em;
 	background: currentColor;
 	mask: url("/icons/yalemoji.svg") center / contain no-repeat;
+}
+
+// The box wraps just the search line here, with the options always below it.
+.composer.in_navbar {
+	max-width: 640px;
+	width: 100%;
+	margin: 0;
+	padding: 0;
+	border: none;
+	border-radius: 0;
+	background: none;
+	box-shadow: none;
+	.line {
+		padding: 3px 4px 3px 14px;
+		border: 1px solid var(--color-border);
+		border-radius: 12px;
+		background: var(--color-background);
+		&:focus-within { border-color: var(--color-primary-light); }
+	}
+	.body { font-size: 16px; margin-block: 2px; }
+	.tool { width: 34px; height: 34px; }
+	.options { margin-left: 4px; }
+	.options > button, .options > a, .options > div > button {
+		min-height: 30px;
+		margin: 5px 0;
+		padding: 4px 10px;
+		font-size: 13px;
+	}
 }

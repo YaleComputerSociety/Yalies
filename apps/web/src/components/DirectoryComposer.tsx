@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { COLLEGE_SHIELDS } from "@/consts";
 import { COLLEGE_ABBREVIATIONS } from "@/helpers/cardLabels";
 import { acceptPrediction, committedPhrases, editAnnotation, naturalSearch, prediction, replacePhrase, type Annotation, type Phrase } from "@/helpers/naturalSearch";
@@ -13,7 +13,7 @@ import { usePopoverPosition } from "@/hooks/usePopoverPosition";
 import styles from "./directorycomposer.module.scss";
 
 const examples = ["People in Berkeley", "People I might know", "People with a Yalemoji",
-	"People not in Franklin", "September birthdays", "No Mar", "CS majors in BK"];
+	"People not in Franklin", "September birthdays", "No Feb or Mar birthdays", "CS majors in BK"];
 // Accent swatches from the bundled college shields, with darker gold for contrast.
 const colors: Record<string, string> = {
 	BF: "#e7141f", BK: "#ed1b2e", BR: "#00538d", DC: "#515961", ES: "#c4a200",
@@ -106,7 +106,8 @@ function decorate(box: HTMLElement, text: string, marks: Phrase[]) {
 	if(editing) selection.setBaseAndExtent(...point(anchor), ...point(focus));
 }
 
-export default function DirectoryComposer({ value, submitted, change, submit, busy, addAll, children }: {
+export default function DirectoryComposer({ inNavbar, value, submitted, change, submit, busy, addAll, children }: {
+	inNavbar: boolean;
 	value: string;
 	submitted: boolean;
 	change: (text: string) => void;
@@ -127,7 +128,8 @@ export default function DirectoryComposer({ value, submitted, change, submit, bu
 	const [active, setActive] = useState<Phrase | null>(null);
 	const position = usePopoverPosition(!!active, trigger, popup, 222, "start");
 	const input = useRef<HTMLDivElement>(null);
-	const menu = useRef<HTMLDetailsElement>(null);
+	const drawerId = useId();
+	const [expanded, setExpanded] = useState(false);
 	const composing = useRef(false);
 	const [example, setExample] = useState(0);
 	const [focused, setFocused] = useState(false);
@@ -169,7 +171,7 @@ export default function DirectoryComposer({ value, submitted, change, submit, bu
 				setActive(null);
 				trigger.current?.focus();
 			}
-			if(event.key === "Escape" && menu.current && !menu.current.querySelector("dialog[open]")) menu.current.open = false;
+			else if(event.key === "Escape") setExpanded(false);
 			if(!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
 			event.preventDefault();
 			input.current?.focus();
@@ -177,7 +179,6 @@ export default function DirectoryComposer({ value, submitted, change, submit, bu
 		};
 		const outside = (event: Event) => {
 			if(!popup.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) setActive(null);
-			if(event.type === "pointerdown" && menu.current && !menu.current.contains(event.target as Node)) menu.current.open = false;
 		};
 		document.addEventListener("pointerdown", outside);
 		document.addEventListener("focusin", outside);
@@ -195,6 +196,13 @@ export default function DirectoryComposer({ value, submitted, change, submit, bu
 		previousFlip.current = null;
 		if(text === value) decorate(input.current!, text, marks);
 		else change(text);
+	}
+	function insert(text: string) {
+		change(text);
+		input.current?.focus();
+		requestAnimationFrame(() => {
+			if(input.current) window.getSelection()?.collapse(input.current, input.current.childNodes.length);
+		});
 	}
 	function apply() {
 		if(parsed.issue) { setShowIssue(true); return; }
@@ -218,19 +226,16 @@ export default function DirectoryComposer({ value, submitted, change, submit, bu
 		input.current?.focus();
 	}
 	const changed = active && draft !== value.slice(active.from, active.to);
-	return <div className={styles.composer} role="search" aria-busy={busy}>
+	return <div className={`${styles.composer} ${inNavbar ? styles.in_navbar : ""}`} role="search" aria-busy={busy}>
 		<div className={styles.line}>
-			<button type="button" aria-label="Focus search" className={styles.search} onClick={() => input.current?.focus()}>
-				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-					<circle cx="10" cy="10" r="7" /><path d="m15.5 15.5 5 5" />
-				</svg>
-			</button>
 			<div className={styles.body}>
 				{!value && <span aria-hidden="true" key={example} className={styles.hint}>{examples[example]}</span>}
 				<div className={styles.editor} ref={input}
 					data-suggestion={focused && !submitted && suffix ? (/\s$/.test(value) || suffix === "ials" ? "" : " ") + suffix : undefined} role="searchbox" aria-label="Search Yalies"
 					aria-keyshortcuts="Control+K Meta+K" contentEditable="plaintext-only" spellCheck={false}
 					autoCapitalize="off" autoCorrect="off" onInput={edit}
+					// React only types this hint on inputs. It labels the phone keyboard's return key.
+					{...{ enterKeyHint: "search" }}
 					onCompositionStart={() => { composing.current = true; }}
 					onCompositionEnd={() => { composing.current = false; edit(); }}
 					onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
@@ -241,10 +246,7 @@ export default function DirectoryComposer({ value, submitted, change, submit, bu
 							apply();
 						} else if(event.key === "Tab" && !event.shiftKey && (!value || suffix)) {
 							event.preventDefault();
-							change(value ? acceptPrediction(value) : examples[example]);
-							requestAnimationFrame(() => {
-								if(input.current) window.getSelection()?.collapse(input.current, input.current.childNodes.length);
-							});
+							insert(value ? acceptPrediction(value) : examples[example]);
 						}
 					}} />
 				{marks.map(mark => <button type="button" key={mark.start} data-filter-icon=""
@@ -278,23 +280,26 @@ export default function DirectoryComposer({ value, submitted, change, submit, bu
 					</div>
 				</div>, document.body)}
 			</div>
-			{value && <button className={styles.clear} aria-label="Clear search" onClick={() => {
-				submit("");
-				input.current?.focus();
-			}}>×</button>}
-			<details ref={menu} className={styles.options}>
-				<summary aria-label="Directory options">•••</summary>
-				<div className={styles.menu} onClick={event => {
-					if((event.target as Element).closest("a, button:not([aria-expanded])") && !menu.current?.querySelector("dialog[open]")) {
-						menu.current!.open = false;
-					}
-				}}>{children}</div>
-			</details>
+			<button type="button" className={styles.tool} data-filled={!!value || undefined}
+				aria-label={value ? "Clear search" : `Try “${examples[example]}”`} onClick={() => {
+					if(value) {
+						submit("");
+						input.current?.focus();
+					} else insert(examples[example]);
+				}}>
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+			</button>
+			{!inNavbar && <button type="button" className={styles.tool} aria-label="Directory options"
+				aria-expanded={expanded} aria-controls={drawerId} onClick={() => setExpanded(!expanded)}>
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+			</button>}
 		</div>
 		{parsed.issue && (showIssue || complete === value) && <p className={styles.issue} role="status">{parsed.issue}</p>}
-		<div className={styles.actions}>
-			{addAll}
-			<button type="button" className={styles.go} disabled={!!parsed.issue && (showIssue || complete === value)} onClick={apply}>Search</button>
+		<div id={drawerId} className={styles.drawer} data-open={inNavbar || expanded || undefined}>
+			<div className={styles.options}>
+				{addAll}
+				{children}
+			</div>
 		</div>
 	</div>;
 }

@@ -141,3 +141,18 @@ export function formatCardCollegeYear(person: Pick<Person, "college" | "college_
 export function formatCardMajor(major: string) {
 	return MAJOR_ABBREVIATIONS[major] ?? major;
 }
+
+// Approximate width of bold text in em. Counts wide and narrow letters separately.
+function boldWidth(text: string) {
+	return Array.from(text).reduce((width, letter) => width +
+		(/[mwMW]/.test(letter) ? 0.92 : /[iljtfrI'.\- ]/.test(letter) ? 0.38 : letter !== letter.toLowerCase() ? 0.72 : 0.61), 0);
+}
+
+// ID cards put each name on its own line, with the Yalemoji after the longer one.
+// Size is in percent of card width: 88 is usable and 19 is kept for the Yalemoji.
+export function cardNameLayout(first: string, last: string) {
+	const firstWidth = boldWidth(first);
+	const lastWidth = boldWidth(last);
+	const size = Math.min(11, 69 / Math.max(firstWidth, lastWidth, 1));
+	return { size: Math.max(5, Math.floor(size * 10) / 10), yalemojiLine: firstWidth > lastWidth ? "first" : "last" };
+}
