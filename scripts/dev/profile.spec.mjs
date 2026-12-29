@@ -516,3 +516,24 @@ test("composer accepts hints, explains hometowns, and prevents mixed name modes"
   await input.press("Enter");
   await expect.poll(() => last?.filters).toMatchObject({ name: ["alex chen", "bro"], college: ["Berkeley College"] });
 });
+
+for (const control of ["Clear search", "Remove"]) {
+  test(`${control} empties a search that became one tag @safari`, async ({ page }) => {
+    await intercept(page, profileResponses, (route, path) =>
+      path === API.peopleListMatches ? route.fulfill({ json: { netids: [], count: 0 } })
+        : path === API.people ? route.fulfill({ json: [] }) : route.abort());
+    await page.goto(web);
+    const input = page.getByRole("searchbox", { name: "Search Yalies" });
+    await input.click();
+    // Typing leaves the caret after two nodes. Submitting merges them into one.
+    await page.keyboard.type("people i might know");
+    await page.keyboard.press("Enter");
+    await expect(input.locator("span")).toHaveText("people i might know");
+    if (control === "Remove") await page.locator("[data-filter-icon]").click();
+    await page.getByRole("button", { name: control, exact: true }).click();
+    await expect(input).toHaveText("");
+    await expect(input).toBeFocused();
+    await page.keyboard.type("Alex");
+    await expect(input).toHaveText("Alex");
+  });
+}

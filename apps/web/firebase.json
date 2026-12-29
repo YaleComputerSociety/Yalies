@@ -7,7 +7,8 @@
       "**/node_modules/**"
     ],
     "frameworksBackend": {
-      "region": "us-central1"
+      "region": "us-central1",
+      "memory": "512MiB"
     }
   }
 }
