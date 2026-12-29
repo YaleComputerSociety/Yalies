@@ -226,3 +226,32 @@
 		transition: none;
 	}
 }
+
+.view_bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	width: min(1080px, 100% - 32px);
+	margin: 18px auto 0;
+	a { color: shared.$accent-color; font-weight: 600; }
+	div {
+		padding: 4px;
+		border-radius: 24px;
+		background: shared.$card-background-color;
+		border: 1px solid shared.$border-color;
+	}
+	button {
+		font: inherit;
+		font-weight: 600;
+		padding: 8px 16px;
+		cursor: pointer;
+		border: none;
+		border-radius: 20px;
+		background: transparent;
+		color: shared.$secondary-color;
+		&[aria-pressed="true"] {
+			background: shared.$accent-color;
+			color: shared.$card-background-color;
+		}
+	}
+}

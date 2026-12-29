@@ -368,3 +368,42 @@ for (const width of [1280, 375]) {
     await expect(toggle("location")).not.toBeChecked();
   });
 }
+
+for (const [width, columns] of [[390, 1], [900, 3], [1280, 4]]) {
+  test(`directory at ${width}px has finite ID rows and remembers Classic`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const college = "Berkeley College";
+    const people = Array.from({ length: columns + 1 }, (_, i) => ({
+      ...student, netid: "peer" + i, first_name: "Alex" + i, year: 2028 + i % 2, college,
+      yalemoji: profileResponses[API.profileMeYaleMoji].yalemoji,
+    }));
+    await intercept(page, {
+      ...profileResponses,
+      [API.filters]: { school: ["Yale College"], year: [2028, 2029], college: [college], major: ["History"] },
+      [API.profileMeFull]: { profile: { netid: student.netid }, person: { ...student, college } },
+    }, (route, path) => path === API.people ? route.fulfill({ json: people }) : route.abort());
+    await page.goto(web);
+    const birthdays = page.getByRole("region", { name: "Birthdays Today" });
+    await expect(page.getByRole("region", { name: "People in Berkeley College" })).toBeVisible();
+    const cards = birthdays.locator("[data-yalemoji-expanded]");
+    await expect(cards).toHaveCount(columns + 1);
+    const box = await cards.first().boundingBox();
+    expect(box.width / box.height).toBeCloseTo(53.98 / 85.6, 2);
+    expect((await birthdays.boundingBox()).width).toBeCloseTo(columns * box.width + (columns - 1) * 16, 0);
+    const next = birthdays.getByRole("button", { name: /Next cards/ });
+    await next.click();
+    await expect(next).toBeDisabled();
+    await birthdays.getByRole("button", { name: /Previous cards/ }).click();
+    await expect(next).toBeEnabled();
+    const input = page.getByPlaceholder("Search Yalies");
+    await input.fill("Alex");
+    await input.press("Enter");
+    await expect(page.getByRole("region", { name: "Class of 2029" })).toBeVisible();
+    await expect(birthdays).toHaveCount(0);
+    const classic = page.getByRole("button", { name: "Classic", exact: true });
+    await classic.click();
+    await page.reload();
+    await expect(classic).toHaveAttribute("aria-pressed", "true");
+  });
+}

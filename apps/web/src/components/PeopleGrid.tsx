@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ResultPerson } from "@/helpers/yalemojiOrdering";
 import { Person, formatHometown } from "yalies-shared";
 import styles from "./peoplegrid.module.scss";
+import CardDeck from "./CardDeck";
 import PersonModal from "./PersonModal";
 import CardContactActions from "./CardContactActions";
 import PersonCardShell, { BirthdayChip } from "./PersonCardShell";
@@ -31,6 +32,8 @@ function LoadingIcon() {
 
 export default function PeopleGrid({
 	people,
+	layout = "classic",
+	endCard,
 	loadMoreFunction,
 	hasReachedEnd,
 	isSearching,
@@ -41,6 +44,8 @@ export default function PeopleGrid({
 	emptyMessage = "No results found. Try a different search or adjust your filters.",
 }: {
 	people: ResultPerson[];
+	layout?: "classic" | "portrait" | "years" | "deck";
+	endCard?: React.ReactNode;
 	loadMoreFunction: () => void;
 	hasReachedEnd: boolean;
 	isSearching?: boolean;
@@ -117,7 +122,12 @@ export default function PeopleGrid({
 					<div className={styles.details}>
 						{person.netid && <SaveToListButton person={person} currentListId={currentListId} className={styles.save_to_list} />}
 						<div className={styles.name_row}>
-							<h3 className={styles.name}>{person.first_name} {person.last_name}</h3>
+							<h3 className={styles.name}>
+								<button className={styles.open_profile} onClick={event => {
+									event.stopPropagation();
+									setSelectedPerson(person);
+								}}>{person.first_name} {person.last_name}</button>
+							</h3>
 						</div>
 						{detailRows}
 					</div>
@@ -134,7 +144,14 @@ export default function PeopleGrid({
 		);
 	});
 
-	const showEmpty = !isSearching && hasReachedEnd && people.length === 0;
+	const groups = new Map<string, React.ReactNode[]>();
+	if(layout === "years") people.forEach(({ year }, index) => {
+		const title = year ? `Class of ${year}` : "Other Yalies";
+		if(!groups.has(title)) groups.set(title, []);
+		groups.get(title)!.push(peopleElems[index]);
+	});
+
+	const showEmpty = !endCard && !isSearching && hasReachedEnd && people.length === 0;
 
 	return (
 		<>
@@ -144,22 +161,31 @@ export default function PeopleGrid({
 					{emptyMessage}
 				</div>
 			)}
-			<InfiniteScroll
-				style={{ overflow: "visible" }}
-				className={`${styles.people_grid} ${showSavedNotes ? styles.saved_grid : ""}`}
-				dataLength={paginationLength ?? people.length}
-				next={loadMoreFunction}
-				hasMore={!hasReachedEnd}
-				loader={<LoadingIcon />}
-			>
-				{sectionTitle && (
-					<div className={styles.section_header}>
-						<FontAwesomeIcon icon={faUsers} />
-						{sectionTitle}
-					</div>
-				)}
-				{peopleElems}
-			</InfiniteScroll>
+			{layout === "deck" ? (
+				<CardDeck title={sectionTitle!}>{peopleElems}{endCard}</CardDeck>
+			) : layout === "years" ? (
+				<>
+					{Array.from(groups, ([title, cards]) => <CardDeck key={title} title={title}>{cards}</CardDeck>)}
+					{!hasReachedEnd && !isSearching && <button className={styles.more} onClick={loadMoreFunction}>Load more results</button>}
+				</>
+			) : (
+				<InfiniteScroll
+					style={{ overflow: "visible" }}
+					className={`${styles.people_grid} ${layout === "portrait" ? styles.portrait : ""} ${showSavedNotes ? styles.saved_grid : ""}`}
+					dataLength={paginationLength ?? people.length}
+					next={loadMoreFunction}
+					hasMore={!hasReachedEnd}
+					loader={<LoadingIcon />}
+				>
+					{sectionTitle && (
+						<div className={styles.section_header}>
+							<FontAwesomeIcon icon={faUsers} />
+							{sectionTitle}
+						</div>
+					)}
+					{peopleElems}{endCard}
+				</InfiniteScroll>
+			)}
 			{paginationLength !== undefined && <div ref={loadMoreTarget} aria-hidden="true" />}
 			{selectedPerson && (
 				<PersonModal

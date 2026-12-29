@@ -11,6 +11,7 @@ import AddAllToListButton from "@/components/AddAllToListButton";
 import Splash from "@/components/Splash";
 import Searchbar from "@/components/Searchbar";
 import SearchModeToggle, { type SearchMode } from "@/components/SearchModeToggle";
+import CollegeDeck from "@/components/CollegeDeck";
 import BirthdaySection from "@/components/BirthdaySection";
 import PersonModal from "@/components/PersonModal";
 import MobileLoadingOverlay from "@/components/MobileLoadingOverlay";
@@ -53,8 +54,16 @@ function mergeResults(previous: Person[], batch: Person[]) {
 }
 
 export default function HomePage() {
-	const { isAuthenticated, setAuthenticated, viewerMissingYaleMoji } = useSession();
+	const { isAuthenticated, setAuthenticated, viewerMissingYaleMoji, netid } = useSession();
 	const homeCache = getHomeCache();
+	const [cards, setCards] = useState(true);
+	useEffect(() => {
+		try { setCards(localStorage.getItem("yalies-view") !== "classic"); } catch { /* Storage disabled */ }
+	}, []);
+	function chooseView(next: boolean) {
+		setCards(next);
+		try { localStorage.setItem("yalies-view", next ? "cards" : "classic"); } catch { /* Session only */ }
+	}
 
 	const [isUnauthenticated, setUnauthenticated] = useState(false);
 	const [people, setPeople] = useState<Person[]>(homeCache?.people ?? []);
@@ -147,9 +156,7 @@ export default function HomePage() {
 
 		const { queryActual, resolvedSearchMode, filterObject, excludedFilterObject } = parseSearch(query, searchMode, filters);
 
-		if (currentPage === 0) {
-			setIsSearching(true);
-		}
+		setIsSearching(true);
 		setSearchError(null);
 		const yalemojiBrowse = query.length === 0 && queryActual.length === 0 && filtersAreDefaultBrowse(filters);
 
@@ -223,6 +230,7 @@ export default function HomePage() {
 		if(controller.signal.aborted || requestVersion !== searchRequestVersion.current) return;
 		setPeople(previous => mergeResults(currentPage === 0 ? [] : previous, results));
 		setCurrentPage((prev) => prev + 1);
+		setHasReachedEnd(newPeople.length < PAGE_SIZE);
 		setIsSearching(false);
 
 		if(newPeople.length === PAGE_SIZE) {
@@ -350,7 +358,8 @@ export default function HomePage() {
 	const visibleBirthdays = viewerMissingYaleMoji
 		? birthdayPeople.filter(person => person.yalemoji?.png_url || person.yalemoji_background_url)
 		: birthdayPeople;
-	const showBirthdays = filtersAreDefault && query.length === 0 && (birthdayPeople.length > 0 || hasHiddenBirthdays);
+	const browsing = filtersAreDefault && query.length === 0;
+	const showBirthdays = browsing && (birthdayPeople.length > 0 || hasHiddenBirthdays);
 
 	const onQueryChange = (e: React.ChangeEvent<HTMLInputElement>) => {
 		setSearchboxText(e.target.value);
@@ -539,16 +548,25 @@ export default function HomePage() {
 					{searchError}
 				</div>
 			)}
+			<div className={styles.view_bar}>
+				<a href="/whats-new">What’s new</a>
+				<div role="group" aria-label="Directory layout">
+					<button aria-pressed={cards} onClick={() => chooseView(true)}>Cards</button>
+					<button aria-pressed={!cards} onClick={() => chooseView(false)}>Classic</button>
+				</div>
+			</div>
 			{showBirthdays && <BirthdaySection
+				cards={cards}
 				people={visibleBirthdays}
 				hasHiddenPeople={hasHiddenBirthdays}
 			/>}
+			{cards && browsing && netid && <CollegeDeck key={netid} netid={netid} seed={birthdaySeed} />}
 			<PeopleGrid
-				people={people}
+				layout={!cards ? "classic" : browsing ? "portrait" : "years"}				people={people}
 				loadMoreFunction={getPeople}
 				hasReachedEnd={hasReachedEnd}
 				isSearching={isSearching}
-				sectionTitle={showBirthdays ? "Some Cool People" : undefined}
+				sectionTitle={browsing ? "Across Yale" : undefined}
 			/>
 			{luckyPerson && (
 				<PersonModal
