@@ -1,0 +1,23 @@
+name: Set up workspace
+description: Install Node and workspace dependencies, reusing node_modules while the lockfile is unchanged
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version-file: .nvmrc
+        cache: npm
+    - id: modules
+      uses: actions/cache@v4
+      with:
+        path: |
+          node_modules
+          apps/*/node_modules
+          packages/*/node_modules
+        key: modules-${{ runner.os }}-${{ hashFiles('.nvmrc', 'package-lock.json', 'package.json', 'apps/*/package.json', 'packages/*/package.json') }}
+    - if: steps.modules.outputs.cache-hit != 'true'
+      shell: bash
+      run: npm ci --no-audit --no-fund
+    - if: steps.modules.outputs.cache-hit == 'true'
+      shell: bash
+      run: npm run build:shared
