@@ -212,3 +212,14 @@ test("a college separates name phrases without splitting full names", () => {
 	assert.deepEqual(Array.from(result.marks, m => m.field), ["name", "college", "name"]);
 	assert.deepEqual(naturalSearch(acceptPrediction(input)).tags, result.tags);
 });
+
+test("near misses on people don't turn into a name filter", () => {
+	for(const word of ["peopel", "peple", "peoplle", "pepole", "eople", "peopke"]) {
+		const result = naturalSearch(word + " in Berkeley");
+		assert.equal(result.text, "");
+		assert.equal(result.marks.length, 1);
+		assert.equal(result.marks[0].value, "Berkeley College");
+		assert.equal(naturalSearch("named " + word).text, word);
+		assert.equal(naturalSearch(word + " name").text, word);
+	}
+});

@@ -42,8 +42,8 @@ const dateCue = /^(?:birthdays?|born|bdays?|b-day)$/;
 
 // Restrict correction to a unique closest dictionary value with explicit
 // context. Long words can absorb two edits, short codes must match exactly.
-function distance(a: string, b: string, limit: number) {
-	if(Math.abs(a.length - b.length) > limit || a[0] !== b[0]) return limit + 1;
+function distance(a: string, b: string, limit: number, sameStart = true) {
+	if(Math.abs(a.length - b.length) > limit || (sameStart && a[0] !== b[0])) return limit + 1;
 	let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
 	let older = previous;
 	for(let i = 1; i <= a.length; i++) {
@@ -118,6 +118,16 @@ export function naturalSearch(input: string, now = new Date()) {
 		const raw = match[0].replace(/\.+$/, "");
 		return { raw, lower: raw.toLowerCase().replace(/’/g, "'"), start: match.index!, end: match.index! + raw.length };
 	}).filter(token => token.raw);
+	// Correct only common prompt scaffolding. Keep offsets, spelling and explicit
+	// names intact, and never retry a zero-result search with a real filter dropped.
+	for(let i = 0; i < tokens.length; i++) {
+		const token = tokens[i];
+		if(token.lower.length < 5 || filler.test(token.lower) || nameCue.test(tokens[i - 1]?.lower)
+			|| nameCue.test(tokens[i + 1]?.lower)) continue;
+		const correction = ["people", "students", "everyone", "anyone", "yalies"].find(word =>
+			distance(token.lower, word, 1, false) <= 1);
+		if(correction && (i === 0 || filler.test(tokens[i - 1].lower))) token.lower = correction;
+	}
 	const at = (index: number) => tokens[index]?.lower ?? "";
 	const tags: SearchTag[] = [];
 	const marks: Annotation[] = [];
