@@ -57,7 +57,11 @@ function decorate(box: HTMLElement, text: string, marks: Phrase[]) {
 	function offset(node: Node | null, index: number) {
 		const range = document.createRange();
 		range.selectNodeContents(box);
-		if(node && box.contains(node)) range.setEnd(node, index);
+		if(node && box.contains(node)) {
+			// Safari can report a caret offset past the end after the children change.
+			const length = node.nodeType === Node.TEXT_NODE ? node.textContent!.length : node.childNodes.length;
+			range.setEnd(node, Math.min(index, length));
+		}
 		return Math.min(text.length, range.toString().length);
 	}
 	const anchor = editing ? offset(selection.anchorNode, selection.anchorOffset) : 0;

@@ -20,5 +20,10 @@ export default defineConfig({
   testMatch: "profile.spec.mjs",
   outputDir: "output/playwright",
   use: { serviceWorkers: "block" },
+  // Safari handles text selection differently, so it also runs the tests tagged for it.
+  projects: [
+    { name: "chromium", use: { browserName: "chromium" } },
+    { name: "webkit", use: { browserName: "webkit" }, grep: /@safari/ },
+  ],
   webServer: [server("yalies-web", 3000, "/profile"), server("yalies-dashboard", 3021, "/database/")],
 });

@@ -138,9 +138,9 @@
 	border-radius: 12px;
 	padding: 10px 20px;
 	cursor: pointer;
-	background: #0966cb;
-	color: white;
-	&:hover { background: #0755a9; }
+	background: var(--color-primary);
+	color: var(--color-surface);
+	&:hover { background: var(--color-primary-hover); }
 }
 .editor[data-suggestion]::after {
 	content: attr(data-suggestion);
