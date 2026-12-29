@@ -111,7 +111,12 @@ test("profile submissions and admin review stay separate", async t => {
     });
 
     await t.test("invalid and empty submissions write nothing", async () => {
-      for (const changes of [{}, { address: "  " }, { major: "Unknown", first_name: "Ada" },
+      for (const changes of [{}, { address: "  " },
+        { address: "New Haven" }, { address_state: "CT" }, { address_country: "United States" },
+        { address_country: "USA", address: "Boston", major: "Physics" },
+        { address: "New Haven", address_state: "XX" }, { address: "New Haven", address_state: "Connecticut" },
+        { address_country: "Atlantis" }, { address_country: "Canada", address: "Toronto" },
+        { address_country: "Canada", address_state: "NY" }, { major: "Unknown", first_name: "Ada" },
         { major: "Physics", netid: "other2" }, { image: "url" }, { year: 2026 }, { address: 5 }, { last_name: null }]) {
         assert.equal((await submit(changes)).status, 400);
       }
@@ -155,22 +160,22 @@ test("profile submissions and admin review stay separate", async t => {
       const result = await text.json();
       assert.equal(result.published_major, null);
       assert.deepEqual((await ChangeRequest.findByPk(result.request_id)).requested_changes, { first_name: "Ada" });
-      const mixed = await submit({ major: "Art", address_state: " CT ", address_country: " US ", address: "\t" });
+      const mixed = await submit({ major: "Art", address_state: " CT ", address: " New Haven " });
       assert.equal(mixed.status, 201);
       const { request_id, published_major } = await mixed.json();
       assert.equal(published_major, "Art");
       assert.equal((await me()).major, "Art");
       assert.equal((await me()).first_name, "Test");
-      assert.deepEqual((await ChangeRequest.findByPk(request_id)).requested_changes, { published_major: "Art", address_state: "CT", address_country: "US" });
+      assert.deepEqual((await ChangeRequest.findByPk(request_id)).requested_changes, { published_major: "Art", address: "New Haven", address_state: "CT", address_country: "United States" });
       const pending = (await list("status=pending")).requests.find(row => row.id === request_id);
       assert.equal(pending.published_major, "Art");
-      assert.deepEqual(pending.requested_changes, { address_state: "CT", address_country: "US" });
+      assert.deepEqual(pending.requested_changes, { address: "New Haven", address_state: "CT", address_country: "United States" });
       assert.equal((await resolve(request_id, {})).status, 400);
       assert.equal((await resolve(request_id, { first_name: "Unrequested" })).status, 400);
       assert.equal((await resolve(request_id, { major: "History" })).status, 400);
       assert.equal((await resolve(request_id)).status, 200);
       assert.equal((await me()).address_state, "CT");
-      assert.equal((await me()).address_country, "US");
+      assert.equal((await me()).address_country, "United States");
     });
 
     await t.test("legacy values stay in storage but cannot be reviewed, counted or applied", async () => {
@@ -286,7 +291,7 @@ test("profile submissions and admin review stay separate", async t => {
       await loadToDatabase(roster, target.href, { dryRun: false, confirmationToken: fresh.planToken });
       const a = await owner(), b = await other();
       assert.deepEqual([a.major, a.first_name, a.last_name, a.address, a.address_state, a.address_country],
-        ["Art", "Imported", "New", "Cambridge", "CT", "US"]);
+        ["Art", "Imported", "New", "Cambridge", "CT", "United States"]);
       assert.deepEqual([b.major, b.first_name, b.last_name, b.address, b.address_state, b.address_country],
         ["Music", "Robin", "Fresh", "Austin, TX", "NY", "United States"]);
       assert.ok(b.image.includes("/profile-photos/other2/"));
@@ -296,7 +301,7 @@ test("profile submissions and admin review stay separate", async t => {
       const city = await request({ address: "Paris, France" });
       assert.equal((await resolve(city.id)).status, 200);
       assert.equal((await owner()).address_state, "CT");
-      assert.equal((await owner()).address_country, "US");
+      assert.equal((await owner()).address_country, "United States");
       const clear = await request({ address_state: "CA", address_country: "Canada" });
       assert.equal((await resolve(clear.id, { address_state: null, address_country: "Mexico" })).status, 200);
       assert.equal((await edit(202, { address: "Boston, MA" })).status, 200);
@@ -355,9 +360,15 @@ test("profile submissions and admin review stay separate", async t => {
       assert.equal((await search(byName))[0].major, "Art");
       assert.deepEqual(await stats(), { searches_this_week: 1, unique_searchers: 1 });
 
+      // International options come from visible directory filters.
+      assert.equal((await submit({ address_country: "Canada" })).status, 400);
+      await Person.update({ address_country: "Canada" }, { where: { netid: "other2" } });
+      assert.ok((await getJson(await fetch(base + "/filters"))).address_country.includes("Canada"));
       const result = await submit({ major: "Economics", first_name: "Alex", address_country: "Canada" });
       assert.equal(result.status, 201);
       const { request_id } = await result.json();
+      assert.deepEqual((await ChangeRequest.findByPk(request_id)).requested_changes,
+        { first_name: "Alex", address_country: "Canada", published_major: "Economics" });
       assert.deepEqual(await majors(), ["Economics", "Music"]);
       assert.deepEqual((await search(include)).map(row => row.netid), ["me1"]);
       assert.deepEqual((await search(exclude)).map(row => row.netid), ["other2"]);
@@ -396,12 +407,13 @@ test("profile submissions and admin review stay separate", async t => {
         "Content-Type": "application/json", Authorization: "Bearer test",
       }, body: JSON.stringify({ field: "school", visible: false }) });
       assert.equal(token.status, 403);
-      for (const body of [{ field: "college", visible: false }, { field: "year", visible: false },
+      for (const body of [{ field: "school", visible: true }, { field: "school", visible: false },
+        { field: "college", visible: false }, { field: "year", visible: false },
         { field: "major", visible: "false" }, { field: "location", netid: "other2", visible: false }]) {
         assert.equal((await send(path, "PUT", body)).status, 400);
       }
       const initial = await ownerProfile();
-      assert.deepEqual(initial.profile.directory_visibility, { school: true, major: true, location: true });
+      assert.deepEqual(initial.profile.directory_visibility, { major: true, location: true });
       const original = await search({});
       assert.equal(original.major, "Economics");
       assert.deepEqual(await majorMatches(), { count: 1, netids: ["me1"] });
@@ -416,27 +428,48 @@ test("profile submissions and admin review stay separate", async t => {
       assert.equal(await search({ filters: { major: ["Economics"] } }), undefined);
       assert.ok(await search({ exclude_filters: { major: ["Economics"] } }));
       assert.ok(!(await filters()).major.includes("Economics"));
-      await Promise.all([update("school", false), update("location", false)]);
+      await update("location", false);
       await sync(roster);
       const hidden = await search({});
-      for (const field of ["major", "address", "address_state", "address_country", "school", "school_code"]) {
+      for (const field of ["major", "address", "address_state", "address_country"]) {
         assert.equal(Object.hasOwn(hidden, field), false);
       }
-      for (const field of ["college", "year"]) assert.equal(hidden[field], original[field]);
-      for (const filter of [{ school: "Yale College" }, { school_code: "YC" }, { address_country: ["Canada"] }]) {
-        assert.equal(await search({ filters: filter }), undefined);
-      }
+      for (const field of ["college", "year", "school", "school_code"]) assert.equal(hidden[field], original[field]);
+      assert.ok(await search({ filters: { school: "Yale College" } }));
+      assert.ok(await search({ filters: { school_code: "YC" } }));
+      assert.equal(await search({ filters: { address_country: ["Canada"] } }), undefined);
       const suggested = await (await fetch(base + "/people/suggest?q=me1")).json();
       assert.equal(suggested[0].netid, "me1");
-      assert.ok(!suggested[0].school);
+      assert.equal(suggested[0].school, original.school);
       const privateData = await ownerProfile();
-      assert.deepEqual(privateData.profile.directory_visibility, { school: false, location: false, major: false });
+      assert.deepEqual(privateData.profile.directory_visibility, { location: false, major: false });
       assert.equal(privateData.person.major, original.major);
       assert.equal(privateData.person.school, original.school);
       assert.equal(privateData.person.address_country, original.address_country);
-      for (const field of ["location", "school", "major"]) await update(field, true);
+      for (const field of ["location", "major"]) await update(field, true);
       assert.equal((await search({})).major, original.major);
       assert.ok((await filters()).major.includes(original.major));
+    });
+
+    await t.test("invitation samples visible avatars in bulk without exposing directory identities", async () => {
+      const path = "/profile/me/yalemoji/portraits";
+      await sql.query(`UPDATE person SET year = 2029, preferred_name = 'Frank', last_name = 'Lee' WHERE netid = 'me1'`);
+      await sql.query(`UPDATE person SET year = 2030 WHERE netid = 'other2'`);
+      await sql.query(`INSERT INTO yalemoji_avatar (netid, avatar) VALUES
+        ('me1', '{"png_url":"https://example.test/visible.png"}'),
+        ('other2', '{"png_url":"https://example.test/hidden.png"}')`);
+      await UserProfile.upsert({ netid: "me1", show_yalemoji: true });
+      await UserProfile.upsert({ netid: "other2", show_yalemoji: false });
+      const result = await fetch(base + path);
+      assert.equal(result.status, 200);
+      assert.match(result.headers.get("cache-control"), /no-store/);
+      assert.deepEqual(await result.json(), [{ src: "https://example.test/visible.png", label: "FL ’29" }]);
+      await UserProfile.update({ show_yalemoji: false }, { where: { netid: "me1" } });
+      assert.deepEqual(await (await fetch(base + path)).json(), []);
+      await UserProfile.update({ show_yalemoji: true }, { where: { netid: "other2" } });
+      assert.equal((await (await fetch(base + path)).json()).length, 1);
+      await sql.query("DELETE FROM yalemoji_avatar WHERE netid = 'other2'");
+      assert.deepEqual(await (await fetch(base + path)).json(), []);
     });
 
     await t.test("approval applies all requested text without reverting a newer major", async () => {

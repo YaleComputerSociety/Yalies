@@ -1,0 +1,110 @@
+@use "../../shared.scss";
+
+:has(> .invitation) {
+	display: flex;
+	flex-direction: column;
+	min-height: 100dvh;
+}
+
+.invitation {
+	position: relative;
+	flex: 1;
+	display: grid;
+	place-items: center;
+	padding: 20px;
+	box-sizing: border-box;
+	color: #fff;
+	isolation: isolate;
+
+	&::before {
+		content: "";
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		opacity: 0.7;
+		background:
+			radial-gradient(ellipse at top left, shared.$birthday-back-pink, transparent 62%),
+			radial-gradient(ellipse at bottom right, shared.$birthday-back-purple, transparent 60%),
+			linear-gradient(115deg, shared.$birthday-front-pink, shared.$birthday-front-purple);
+	}
+}
+
+.message {
+	position: relative;
+	display: grid;
+	justify-items: center;
+	text-align: center;
+	padding: clamp(28px, 4vw, 48px) clamp(20px, 4vw, 56px);
+	border: 1px solid #fff;
+	border-radius: shared.$border-radius-lg;
+	gap: 22px;
+	background: rgb(64 23 68 / 54%);
+	backdrop-filter: blur(18px);
+
+	h1 {
+		margin: 0;
+		font-size: clamp(28px, 3.3vw, 44px);
+		letter-spacing: -0.045em;
+		line-height: 1.12;
+		text-wrap: balance;
+	}
+
+	p {
+		max-width: 52ch;
+		margin: -8px 0 0;
+		font-size: clamp(14px, 1.3vw, 17px);
+		line-height: 1.5;
+		text-wrap: balance;
+	}
+
+	a { font-size: 16px; padding: 13px 24px; }
+}
+
+.grid {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	overflow: clip;
+	container-type: size;
+	pointer-events: none;
+	user-select: none;
+	--columns: 12;
+	--rows: 8;
+	grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+	grid-auto-rows: calc(100% / var(--rows));
+	place-items: center;
+
+	@media (min-aspect-ratio: 2/1) { --columns: 16; --rows: 6; }
+	@media (max-aspect-ratio: 6/5) { --columns: 8; --rows: 12; }
+	@media (max-width: 600px) { --columns: 5; --rows: 10; }
+	@media (max-height: 590px) { --rows: 6; }
+	@media (max-height: 420px) { --rows: 4; }
+}
+
+.portrait {
+	display: grid;
+	justify-items: center;
+	gap: 2px;
+	font-weight: 600;
+	font-size: 11px;
+	line-height: 14px;
+	opacity: 0;
+
+	img {
+		width: min(78px, calc(88cqw / var(--columns)), calc(94cqh / var(--rows) - 16px));
+		aspect-ratio: 1;
+		object-fit: contain;
+	}
+
+	&[data-loaded="true"] {
+		opacity: 1;
+		@media (prefers-reduced-motion: no-preference) {
+			animation: fade-in 0.5s ease-out;
+		}
+	}
+}
+
+@keyframes fade-in {
+	from { opacity: 0; }
+	to { opacity: 1; }
+}

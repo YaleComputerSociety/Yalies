@@ -18,6 +18,7 @@ async function intercept(page, responses, submit) {
 }
 
 const profileResponses = {
+  [API.filters]: { address_country: ["United States", "Canada"] },
   [API.profileMeFull]: { profile: { netid: student.netid }, person: student },
   [API.profileMeDiscoveryStats]: { searches_this_week: 3, unique_searchers: 2 },
   [API.profileMeYaleMoji]: { netid: student.netid, yalemoji: {
@@ -55,7 +56,7 @@ for (const [layout, width, height] of [["desktop", 1280, 800], ["mobile", 375, 6
     const list = form.getByRole("listbox");
     const options = list.getByRole("option");
     await expect(options).toHaveCount(86);
-    expect(await options.allTextContents()).toEqual(ALLOWED_MAJORS);
+    expect(await options.evaluateAll(items => items.map(item => item.title))).toEqual(ALLOWED_MAJORS);
     await expect(options.locator("svg")).toHaveCount(86);
     const menu = await list.boundingBox();
     await major.fill("no such major");
@@ -88,10 +89,10 @@ for (const [layout, width, height] of [["desktop", 1280, 800], ["mobile", 375, 6
 for (const [kind, changes, response, label, message] of [
   ["major", { major: "Economics" }, { published_major: "Economics", request_id: null },
     "Update Major", "Your major has been updated."],
-  ["text", { address: "New Haven" }, { published_major: null, request_id: 1 },
-    "Submit Request (1 field)", "Your changes were submitted for review."],
-  ["mixed", { major: "Economics", address: "New Haven", last_name: "Chen" }, { published_major: "Economics", request_id: 2 },
-    "Submit Request (2 fields)", "Your major has been updated. Your other changes were submitted for review."],
+  ["text", { address: "New Haven", address_state: "CT", address_country: "United States" }, { published_major: null, request_id: 1 },
+    "Submit Request (3 fields)", "Your changes were submitted for review."],
+  ["mixed", { major: "Economics", address: "New Haven", address_state: "CT", address_country: "United States", last_name: "Chen" }, { published_major: "Economics", request_id: 2 },
+    "Submit Request (4 fields)", "Your major has been updated. Your other changes were submitted for review."],
 ]) {
   test(`${kind} submission counts review fields and shows only the relevant confirmation`, async ({ page }) => {
     const posts = [];
@@ -101,11 +102,18 @@ for (const [kind, changes, response, label, message] of [
     });
     await form.getByLabel("First Name").fill("   ");
     await expect(submit).toBeDisabled();
-    if (changes.address) await form.getByLabel("City").fill("  New Haven  ");
+    if (changes.address) {
+      await form.getByLabel("City").fill("  New Haven  ");
+      await expect(form.getByLabel("Country", { exact: true })).toHaveValue("United States");
+      await expect(submit).toBeDisabled();
+      await form.getByLabel("State", { exact: true }).fill("CT");
+      await form.getByRole("option", { name: "Connecticut", exact: true }).click();
+    }
     if (changes.last_name) await form.getByLabel("Last Name").fill("Chen");
     if (changes.major) {
       await major.click();
-      await form.getByRole("option", { name: "Economics", exact: true }).click();
+      await form.getByRole("option", { name: "Econ", exact: true }).click();
+      await expect(major).toHaveValue("Econ");
     }
     await expect(submit).toHaveText(label);
     await submit.click();
@@ -119,6 +127,31 @@ for (const [kind, changes, response, label, message] of [
   });
 }
 
+test("changing to a non-U.S. country removes both domestic fields from the request", async ({ page }) => {
+  const posts = [];
+  const { form, submit } = await openForm(page, route => {
+    posts.push(route.request().postDataJSON());
+    return route.fulfill({ status: 201, json: { request_id: 1, published_major: null } });
+  });
+  const country = form.getByLabel("Country", { exact: true });
+  const city = form.getByLabel("City", { exact: true });
+  const state = form.getByLabel("State", { exact: true });
+  for (const field of [country, city, state]) await expect(field).toHaveValue("");
+  await state.fill("conn");
+  await form.getByRole("option", { name: "Connecticut" }).click();
+  await expect(country).toHaveValue("United States");
+  await expect(submit).toBeDisabled();
+  await city.fill("Hartford");
+  await expect(submit).toBeEnabled();
+  await country.fill("can");
+  await form.getByRole("option", { name: "Canada" }).click();
+  await expect(city).toHaveCount(0);
+  await expect(state).toHaveCount(0);
+  await submit.click();
+  await expect(form).toBeHidden();
+  expect(posts).toEqual([{ requested_changes: { address_country: "Canada" } }]);
+});
+
 test("pending submissions cannot repeat and a failed request retains the draft", async ({ page }) => {
   const pending = Promise.withResolvers();
   let calls = 0;
@@ -128,6 +161,8 @@ test("pending submissions cannot repeat and a failed request retains the draft",
     return route.fulfill({ status: 503, body: "Please retry" });
   });
   await form.getByLabel("City").fill("Hartford");
+  await form.getByLabel("State", { exact: true }).fill("CT");
+  await form.getByRole("option", { name: "Connecticut", exact: true }).click();
   await submit.click();
   await expect(submit).toBeDisabled();
   await expect(form.getByRole("button", { name: "Cancel" })).toBeDisabled();
@@ -235,14 +270,14 @@ test.describe("touch input", () => {
     const initial = await major.boundingBox();
     await major.tap();
     await major.fill("computer science");
-    const option = form.getByRole("option", { name: choice, exact: true });
+    const option = form.getByRole("option", { name: "CS & Math", exact: true });
     const icon = option.locator("svg");
     await expect(icon).toHaveAttribute("data-icon", "chart-column");
     const color = await icon.evaluate(element => getComputedStyle(element).color);
     await option.tap();
-    await expect(major).toHaveValue(choice);
+    await expect(major).toHaveValue("CS & Math");
     expect(await major.boundingBox()).toEqual(initial);
-    const selected = form.getByText(choice, { exact: true }).locator("..").locator("svg");
+    const selected = form.getByText("CS & Math", { exact: true }).locator("..").locator("svg");
     await expect(selected).toHaveCSS("color", color);
     const inset = (await selected.boundingBox()).x - initial.x;
     expect(inset).toBeGreaterThan(0);
@@ -260,7 +295,7 @@ for (const width of [1280, 375]) {
     await page.setViewportSize({ width, height: 900 });
     const person = { ...student, college: "Berkeley", year: 2026, school: "Yale College",
       major: "Anthropology", address: "New Haven, CT, United States", address_state: "CT", address_country: "United States" };
-    const visibility = { school: true, major: true, location: true };
+    const visibility = { major: true, location: true };
     const responses = { ...profileResponses, [API.profileMeFull]: {
       profile: { netid: student.netid, directory_visibility: visibility }, person,
     } };
@@ -272,13 +307,13 @@ for (const width of [1280, 375]) {
       if (path !== API.profileMeVisibility) return route.abort();
       const body = route.request().postDataJSON();
       saves.push(body);
-      if (body.field === "school") return route.fulfill({ status: 500 });
+      if (body.field === "location" && body.visible) return route.fulfill({ status: 500 });
       visibility[body.field] = body.visible;
       return route.fulfill({ json: visibility });
     });
     await page.goto(web + "/profile");
     const card = page.getByRole("region", { name: "Your information" });
-    await expect(card.getByRole("switch")).toHaveCount(3);
+    await expect(card.getByRole("switch")).toHaveCount(2);
     const yalemoji = page.getByRole("switch", { name: "Show my Yalemoji on my profile" });
     await expect(yalemoji).toHaveCSS("width", "28px");
     await expect(yalemoji).toHaveCSS("height", "16px");
@@ -289,7 +324,9 @@ for (const width of [1280, 375]) {
     expect(reference[1]).toBe("600");
     expect(await style(card.getByText("Class of 2026"))).toEqual(reference);
     const toggle = field => card.getByRole("switch", { name: `Show my ${field} publicly` });
-    for (const [field, value] of Object.entries({ school: person.school, major: person.major, location: person.address })) {
+    await expect(toggle("school")).toHaveCount(0);
+    expect(await style(card.getByText(person.school, { exact: true }))).toEqual(reference);
+    for (const [field, value] of Object.entries({ major: person.major, location: "New Haven, CT" })) {
       const text = card.getByText(value, { exact: true });
       expect(await style(text)).toEqual(reference);
       await expect(toggle(field)).toBeChecked();
@@ -326,8 +363,8 @@ for (const width of [1280, 375]) {
     await expect(toggle("major")).toBeChecked();
     await expect.poll(() => style(majorText)).toEqual(reference);
     await expect(toggle("location")).not.toBeChecked();
-    await toggle("school").click();
-    await expect(card.getByRole("alert")).toContainText("Could not confirm school visibility");
-    await expect(toggle("school")).toBeChecked();
+    await toggle("location").click();
+    await expect(card.getByRole("alert")).toContainText("Could not confirm location visibility");
+    await expect(toggle("location")).not.toBeChecked();
   });
 }

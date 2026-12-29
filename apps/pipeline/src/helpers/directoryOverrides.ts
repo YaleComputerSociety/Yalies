@@ -4,8 +4,15 @@ import {
 	parseLocation, type DbRow, type DirectoryOverrides, type ParsedLocation,
 } from "yalies-shared";
 
-export function directoryLocation(address: string | null | undefined, fields: DirectoryOverrides): ParsedLocation {
-	const parsed = parseLocation(address);
+export function directoryLocation(
+	address: string | null | undefined, fields: DirectoryOverrides, current: Partial<ParsedLocation> = {},
+): ParsedLocation {
+	// A City edit replaces the roster address line, not its separate location
+	// fields. Keep parsing full addresses from imports and older requests.
+	const cityOnly = fields.address && !/[,\n]/.test(fields.address);
+	const parsed = cityOnly
+		? { address_state: current.address_state ?? null, address_country: current.address_country ?? null }
+		: parseLocation(address);
 	const state = fields.address_state;
 	const country = fields.address_country;
 	// An explicit state or country wins over a conflicting inference. Do not
@@ -37,7 +44,7 @@ export function applyDirectoryOverrides(row: DbRow, fields: DirectoryOverrides) 
 	if (fields.last_name) row.last_name = fields.last_name;
 	if (fields.major !== undefined) row.major = fields.major ?? undefined;
 	if (fields.address !== undefined) row.address = fields.address ?? undefined;
-	const location = directoryLocation(row.address, fields);
+	const location = directoryLocation(row.address, fields, row);
 	row.address_state = location.address_state ?? undefined;
 	row.address_country = location.address_country ?? undefined;
 }

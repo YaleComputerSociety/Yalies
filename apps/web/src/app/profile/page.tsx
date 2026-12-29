@@ -18,8 +18,9 @@ import { invalidateHomeCache } from "@/hooks/useHomeCache";
 import MajorIcon from "@/components/MajorIcon";
 import ChangeRequestModal from "@/components/ChangeRequestModal";
 import EmailCopyButton from "@/components/EmailCopyButton";
-import DiscoveryCards, { MissingAvatarInsights } from "./DiscoveryCards";
+import DiscoveryCards from "./DiscoveryCards";
 import ProfileYaleMojiCard from "./ProfileYaleMojiCard";
+import YaleMojiInvitation from "./YaleMojiInvitation";
 import { getSocialUrlError, normalizeSocialUrl } from "@/utils/externalUrl";
 
 const logoFont = Lexend_Deca({ subsets: ["latin"] });
@@ -31,9 +32,13 @@ export default function ProfilePage() {
 	const [access, setAccess] = useState<"allowed" | "missing" | "error" | "loading">("loading");
 	const netid = profile?.netid;
 	useEffect(() => {
+		if(process.env.NODE_ENV === "development" && new URLSearchParams(window.location.search).get("preview") === "no-yalemoji") {
+			setAccess("missing");
+			return;
+		}
 		if(netid) return subscribeYaleMojiAccess(netid, setAccess);
 	}, [netid]);
-	const [visibility, setVisibility] = useState<DirectoryVisibility>({ school: true, major: true, location: true });
+	const [visibility, setVisibility] = useState<DirectoryVisibility>({ major: true, location: true });
 	const [savingField, setSavingField] = useState<keyof DirectoryVisibility | null>(null);
 	const [visibilityError, setVisibilityError] = useState("");
 	const [person, setPerson] = useState<Person | null>(null);
@@ -262,6 +267,10 @@ export default function ProfilePage() {
 		}
 	};
 
+	if(access === "missing") {
+		return <YaleMojiInvitation className={logoFont.className} />;
+	}
+
 	if(isUnauthenticated) {
 		return (
 			<>
@@ -281,12 +290,7 @@ export default function ProfilePage() {
 						<p role="alert">Could not check your Yalemoji.</p>
 						<Button onClick={() => window.location.reload()}>Try again</Button>
 					</>}
-					{access === "missing" && <>
-						<h1>Make your Yalemoji</h1>
-						<p>Make your Yalemoji to access features like custom data changes, custom pictures, and discovery insights</p>
-					</>}
 				</div>
-				{access === "missing" && <MissingAvatarInsights />}
 			</div>
 		);
 	}
@@ -383,8 +387,13 @@ export default function ProfilePage() {
 												<span>Class of {person.year}</span>
 											</div>
 										)}
+										{person?.school && (
+											<div className={styles.info_row}>
+												<FontAwesomeIcon icon={faBuilding} />
+												<span>{person.school}</span>
+											</div>
+										)}
 										{([
-											{ field: "school", text: person?.school, icon: <FontAwesomeIcon icon={faBuilding} /> },
 											{ field: "major", text: person?.major, icon: person?.major && <MajorIcon major={person.major} /> },
 											{ field: "location", text: hometown, icon: <FontAwesomeIcon icon={faHouse} /> },
 										] as const).map(({ field, text, icon }) => text && (

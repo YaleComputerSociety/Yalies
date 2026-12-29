@@ -19,8 +19,18 @@ function load(path, imports = {}) {
 const { MAJOR_ABBREVIATIONS, COLLEGE_SHORT_NAMES, formatCardCollegeYear, formatCardMajor } = load("../src/helpers/cardLabels.ts");
 const { ALLOWED_MAJORS } = load("../../../packages/shared/majors.ts");
 const { getMajorIconKind } = load("../src/helpers/majorIconKind.ts");
-const { searchMajors } = load("../src/helpers/majorSearch.ts", {
+const { choice, searchChoices, searchMajors } = load("../src/helpers/majorSearch.ts", {
 	"yalies-shared": { ALLOWED_MAJORS }, "./cardLabels": { MAJOR_ABBREVIATIONS },
+});
+
+test("location searches accept codes and names but only return listed values", () => {
+	const states = [choice("CA", "California"), choice("CT", "Connecticut")];
+	assert.equal(searchChoices("ct", states)[0], "CT");
+	assert.equal(searchChoices("connect", states)[0], "CT");
+	const countries = [choice("United States", "USA", "US"), choice("Canada")];
+	assert.equal(searchChoices("usa", countries)[0], "United States");
+	assert.equal(searchChoices("can", countries)[0], "Canada");
+	assert.equal(searchChoices("Atlantis", countries).length, 0);
 });
 
 test("major search ranks known names, abbreviations and partial spellings", () => {

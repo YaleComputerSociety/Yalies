@@ -20,6 +20,7 @@ export const API = {
 	profileMeVisibility: `${API_PREFIX}/profile/me/visibility`,
 	profileMeFull: `${API_PREFIX}/profile/me/full`,
 	profileMeYaleMoji: `${API_PREFIX}/profile/me/yalemoji`,
+	profileYaleMojiPortraits: `${API_PREFIX}/profile/me/yalemoji/portraits`,
 	profileMePhoto: `${API_PREFIX}/profile/me/photo`,
 	profileMePhotoDownload: `${API_PREFIX}/profile/me/photo/download`,
 	profileMeChangeRequest: `${API_PREFIX}/profile/me/change-request`,

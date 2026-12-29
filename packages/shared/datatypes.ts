@@ -75,7 +75,7 @@ export type ApiKey = {
 	key?: string;
 };
 
-export type DirectoryVisibility = { school: boolean; major: boolean; location: boolean };
+export type DirectoryVisibility = { major: boolean; location: boolean };
 
 export type UserProfile = {
 	// Only returned with the owner's full profile.
@@ -89,6 +89,8 @@ export type UserProfile = {
 	classes?: string[];
 	updated_at?: Date;
 };
+
+export type YaleMojiPortrait = { src: string; label: string };
 
 export type YaleMojiAvatar = {
 	version: number;

@@ -1,5 +1,5 @@
 import { QueryTypes, Sequelize } from "sequelize";
-import { Person, YaleMojiAvatar, YALE_COLLEGE } from "yalies-shared";
+import { Person, YaleMojiAvatar, YALE_COLLEGE, type YaleMojiPortrait } from "yalies-shared";
 
 function isAssetUrl(value: unknown): value is string {
 	if(typeof value !== "string") return false;
@@ -115,6 +115,24 @@ export async function withYaleMojiAvatars(people: Person[], sql: Sequelize): Pro
 }
 
 const SYNC_INTERVAL_MS = 2 * 60 * 60 * 1000;
+
+// Join the bulk sync snapshot to current visibility choices at read time.
+export function getYaleMojiPortraits(sql: Sequelize) {
+	return sql.query<YaleMojiPortrait>(`
+		SELECT src, label FROM (
+			SELECT DISTINCT ON (a.netid) a.avatar->>'png_url' AS src,
+				upper(left(coalesce(nullif(trim(p.preferred_name), ''), trim(p.first_name)), 1)
+					|| left(trim(p.last_name), 1)) || ' ’' || right(p.year::text, 2) AS label
+			FROM yalemoji_avatar a
+			JOIN person p ON lower(trim(p.netid)) = a.netid
+			LEFT JOIN user_profile u ON u.netid = a.netid
+			WHERE u.show_yalemoji IS NOT FALSE AND p.school = $school
+				AND p.year IS NOT NULL AND trim(p.first_name) <> '' AND trim(p.last_name) <> ''
+				AND a.avatar->>'png_url' LIKE 'https://%'
+			ORDER BY a.netid, p.id
+		) visible ORDER BY random() LIMIT 96
+	`, { bind: { school: YALE_COLLEGE }, type: QueryTypes.SELECT });
+}
 
 export const YALEMOJI_SYNC_SETUP_SQL = `
 	CREATE TABLE IF NOT EXISTS yalemoji_avatar (

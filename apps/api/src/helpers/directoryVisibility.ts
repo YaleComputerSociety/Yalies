@@ -3,7 +3,7 @@ import type { DirectoryVisibility } from "yalies-shared";
 import PersonModel from "./models/PersonModel.js";
 
 const fields: Record<string, keyof DirectoryVisibility> = {
-	school: "school", school_code: "school", major: "major",
+	major: "major",
 	address: "location", address_state: "location", address_country: "location",
 };
 
@@ -11,13 +11,14 @@ const fields: Record<string, keyof DirectoryVisibility> = {
 // Build the projection from the same fixed attributes that Sequelize reads.
 export function directoryVisibilitySql() {
 	const columns = Object.keys(PersonModel.getAttributes()).map(name => {
+		// Match the old CASE expressions' unbounded column types when replacing the view.
+		if(name === "school" || name === "school_code") return `COALESCE(p."${name}", NULL) AS "${name}"`;
 		const field = fields[name];
 		return field ? `CASE WHEN v.${field} IS FALSE THEN NULL ELSE p."${name}" END AS "${name}"` : `p."${name}"`;
 	});
 	return `
 		CREATE TABLE IF NOT EXISTS directory_visibility (
 			netid TEXT PRIMARY KEY,
-			school BOOLEAN NOT NULL DEFAULT TRUE,
 			major BOOLEAN NOT NULL DEFAULT TRUE,
 			location BOOLEAN NOT NULL DEFAULT TRUE
 		);
@@ -32,10 +33,10 @@ export function directoryVisibilitySql() {
 
 export async function getVisibility(netid: string): Promise<DirectoryVisibility> {
 	const [row] = await PersonModel.sequelize!.query<DirectoryVisibility>(
-		"SELECT school, major, location FROM directory_visibility WHERE netid = LOWER(TRIM($netid))",
+		"SELECT major, location FROM directory_visibility WHERE netid = LOWER(TRIM($netid))",
 		{ bind: { netid }, type: QueryTypes.SELECT },
 	);
-	return row ?? { school: true, major: true, location: true };
+	return row ?? { major: true, location: true };
 }
 
 export async function saveVisibility(netid: string, field: keyof DirectoryVisibility, visible: boolean) {
@@ -43,7 +44,7 @@ export async function saveVisibility(netid: string, field: keyof DirectoryVisibi
 	const [row] = await PersonModel.sequelize!.query<DirectoryVisibility>(`
 		INSERT INTO directory_visibility (netid, ${field}) VALUES (LOWER(TRIM($netid)), $visible)
 		ON CONFLICT (netid) DO UPDATE SET ${field} = EXCLUDED.${field}
-		RETURNING school, major, location
+		RETURNING major, location
 	`, { bind: { netid, visible }, type: QueryTypes.SELECT });
 	return row;
 }

@@ -44,7 +44,7 @@ export const MAJOR_ABBREVIATIONS: Readonly<Record<string, string>> = Object.free
 	"American Studies (Int.)": "American Studies (Int.)",
 	"Anthropology": "Anthro",
 	"Applied Mathematics": "Applied Math",
-	"Applied Physics": "Applied Phsysics",
+	"Applied Physics": "Applied Physics",
 	"Archaeological Studies": "Archaeological Studies",
 	"Architecture": "Architecture",
 	"Art": "Art",
