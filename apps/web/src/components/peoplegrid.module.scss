@@ -816,17 +816,7 @@
 	}
 }
 
-.open_profile {
-	background: none;
-	color: inherit;
-	border: none;
-	font: inherit;
-	text-align: inherit;
-	padding: 0;
-	max-width: 100%;
-	overflow-wrap: anywhere;
-	cursor: pointer;
-}
+.open_profile { cursor: pointer; }
 
 .people_grid .person .info_box .details button.row[data-chip] {
 	font-family: inherit;

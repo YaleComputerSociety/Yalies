@@ -111,7 +111,7 @@ export default function PeopleGrid({
 		/>;
 		const saveButton = person.netid &&
 			<SaveToListButton person={person} currentListId={currentListId} className={styles.save_to_list} />;
-		const openProfile = (event: React.MouseEvent) => {
+		const openProfile = (event: React.SyntheticEvent) => {
 			event.stopPropagation();
 			setSelectedPerson(person);
 		};
@@ -126,7 +126,13 @@ export default function PeopleGrid({
 					{saveButton}
 					<div className={styles.name_row}>
 						<h3 className={styles.name}>
-							<button className={styles.open_profile} onClick={openProfile}>{person.first_name} {person.last_name}</button>
+							{/* A <button> is a solid block. A long name must wrap around the save button. */}
+							<span role="button" tabIndex={0} className={styles.open_profile} onClick={openProfile}
+								onKeyDown={event => {
+									if(event.key !== "Enter" && event.key !== " ") return;
+									event.preventDefault();
+									openProfile(event);
+								}}>{person.first_name} {person.last_name}</span>
 						</h3>
 					</div>
 					{detailRows}

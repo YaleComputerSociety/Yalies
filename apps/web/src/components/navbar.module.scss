@@ -8,29 +8,26 @@
 .navbar_top {
 	position: relative;
 	display: flex;
+	// A search that wraps grows downward without moving the logo and links.
 	align-items: flex-start;
 	justify-content: space-between;
 	gap: 14px;
 	width: 100%;
 	max-width: 1440px;
-	min-height: 96px;
+	min-height: 54px;
 	margin: 0 auto;
 	padding: 0 1rem;
 	box-sizing: border-box;
 
 	@include shared.tablet() {
 		align-items: center;
-		min-height: 58px;
 		gap: 16px;
-		padding: 0 1rem;
 	}
 
 	@include shared.responsive() {
 		align-items: center;
 		flex-wrap: wrap;
-		min-height: 58px;
 		gap: 12px;
-		padding: 0 1rem;
 	}
 }
 
@@ -43,40 +40,6 @@
 	font-weight: 500;
 	white-space: nowrap;
 	text-align: right;
-}
-
-.navbar_top_compact {
-	align-items: center;
-	min-height: 54px;
-	padding: 0 1rem;
-
-	.logo_wrapper {
-		height: auto;
-	}
-
-	#logo {
-		min-height: 46px;
-		padding: 6px 0;
-	}
-
-	#links {
-		align-items: center;
-		padding-top: 0;
-		min-height: 46px;
-	}
-
-	.nav_text_links {
-		align-items: center;
-		padding-top: 0;
-	}
-
-	@include shared.tablet() {
-		min-height: 54px;
-	}
-
-	@include shared.responsive() {
-		min-height: 54px;
-	}
 }
 
 .logo_wrapper {
@@ -104,8 +67,8 @@
 	color: shared.$accent-color;
 	gap: 7px;
 	width: 100px;
-	min-height: 50px;
-	padding: 10px 0 6px;
+	min-height: 54px;
+	padding: 0;
 	box-sizing: border-box;
 
 	img {
@@ -122,7 +85,6 @@
 	@include shared.small-mobile() {
 		gap: 6px;
 		width: auto;
-		min-height: 54px;
 		img {
 			height: 30px;
 			width: 30px;
@@ -165,8 +127,7 @@
 .middle_content {
 	flex: 1 1 auto;
 	min-width: 0;
-	min-height: 96px;
-	padding: 9px 0 0;
+	padding: 8px 0;
 	box-sizing: border-box;
 
 	:global(.yalies_nav_search_meta) {
@@ -188,14 +149,12 @@
 #links {
 	margin-left: auto;
 	display: flex;
-	align-items: flex-start;
+	align-items: center;
 	justify-content: flex-end;
 	gap: 16px;
 	font-size: 14px;
 	font-weight: 500;
-	min-height: 50px;
-	padding-top: 0.5rem;
-	padding-right: 0;
+	min-height: 54px;
 	white-space: nowrap;
 }
 
@@ -203,7 +162,6 @@
 	display: flex;
 	align-items: center;
 	gap: 16px;
-	padding-top: 9px;
 
 	a,
 	button {
@@ -289,7 +247,6 @@
 		display: flex;
 		align-items: center;
 		min-height: 0;
-		padding-top: 0;
 	}
 
 	@include shared.responsive() {
