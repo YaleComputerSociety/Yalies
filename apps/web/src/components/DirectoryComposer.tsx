@@ -182,9 +182,13 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 	const [expanded, setExpanded] = useState(false);
 	const composing = useRef(false);
 	const [example, setExample] = useState(0);
-	const [focused, setFocused] = useState(false);
 	const [shortcutKey, setShortcutKey] = useState("");
 	useEffect(() => setShortcutKey(/Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘" : "Ctrl"), []);
+	// Start ready to type. Phones hide the navbar box, so their keyboard stays closed.
+	useEffect(() => {
+		if(inNavbar && !value) input.current?.focus({ preventScroll: true });
+	// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
 	// Keep the moving outline mounted until its colors finish fading out.
 	const [progress, setProgress] = useState(busy);
 	useEffect(() => {
@@ -220,10 +224,10 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 		};
 	}, [value, marks]);
 	useEffect(() => {
-		if(value || focused || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+		if(value || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 		const timer = setInterval(() => setExample(i => (i + 1) % examples.length), 3500);
 		return () => clearInterval(timer);
-	}, [value, focused]);
+	}, [value]);
 	useEffect(() => {
 		const shortcut = (event: KeyboardEvent) => {
 			if(event.key === "Escape" && popup.current) {
@@ -280,7 +284,9 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 		setActive(null);
 		setSettled(next.trimEnd());
 		submit(next.trimEnd());
-		input.current?.focus();
+		// A new search releases the box. An emptied or invalid one is ready to edit.
+		if(!next.trim() || naturalSearch(next).issue) input.current?.focus();
+		else input.current?.blur();
 	}
 	const changed = active && draft !== value.slice(active.from, active.to);
 	const sections = useMemo(() => outlineSections(marks), [marks]);
@@ -297,7 +303,7 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 					{...{ enterKeyHint: "search" }}
 					onCompositionStart={() => { composing.current = true; }}
 					onCompositionEnd={() => { composing.current = false; edit(); }}
-					onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); setSettled(value); }}
+					onBlur={() => setSettled(value)}
 					onKeyDown={event => {
 						if(composing.current || event.nativeEvent.isComposing) return;
 						if(event.key === "Enter") {
@@ -348,7 +354,7 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 			}}>
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>
 			</button>}
-			{!inNavbar && <button type="button" className={styles.tool} aria-label="Directory options"
+			{!inNavbar && (addAll || children) && <button type="button" className={styles.tool} aria-label="Directory options"
 				aria-expanded={expanded} aria-controls={drawerId} onClick={() => setExpanded(!expanded)}>
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
 			</button>}
