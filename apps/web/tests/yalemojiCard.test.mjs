@@ -24,7 +24,6 @@ function card(person, netid, { expanded = false, viewerMissingYaleMoji = false }
 				if(id === "./CardYaleMoji") return loadComponent("CardYaleMoji");
 				if(id === "./YaleMojiBackground") return loadComponent("YaleMojiBackground");
 				if(id === "@/hooks/useYaleMojiImageFit") return { useYaleMojiImageFit: () => undefined };
-				if(id === "@/helpers/chipColors") return { BIRTHSTONES: [] };
 				if(id === "@/hooks/expandedYaleMoji") return {
 					getExpandedYaleMoji: () => null, subscribeExpandedYaleMoji: () => () => {}, setExpandedYaleMoji: () => {},
 				};

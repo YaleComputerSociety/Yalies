@@ -3,13 +3,12 @@ import styles from "./birthdaysection.module.scss";
 import PeopleGrid from "./PeopleGrid";
 import YaleMojiLink from "./YaleMojiLink";
 
-export default function BirthdaySection({ people, hasHiddenPeople, cards }: {
+export default function BirthdaySection({ people, hasHiddenPeople }: {
 	people: ResultPerson[];
 	hasHiddenPeople: boolean;
-	cards: boolean;
 }) {
 	if(!people.length && !hasHiddenPeople) return null;
-	return <PeopleGrid people={people} sectionTitle="Birthdays Today" layout={cards ? "deck" : "classic"}
+	return <PeopleGrid people={people} sectionTitle="Birthdays Today"
 		loadMoreFunction={() => {}} hasReachedEnd endCard={hasHiddenPeople && (
 			<div className={styles.preview}>
 				<div className={styles.card_stack} aria-hidden="true"><span /></div>

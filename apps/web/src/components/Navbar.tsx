@@ -8,12 +8,12 @@ import { FaRegMoon } from "react-icons/fa";
 import { ImSun } from "react-icons/im";
 import styles from "./navbar.module.scss";
 import { Lexend_Deca } from "next/font/google";
+import { useTheme } from "@/hooks/useTheme";
 import ProfileButton from "./ProfileButton";
 import AppsDropdown from "./AppsDropdown";
 
 const logoFont = Lexend_Deca({ subsets: ["latin"] });
-const THEME_STORAGE_KEY = "yalies-theme";
-type Theme = "light" | "dark";
+
 
 export type NavbarProps = {
 	middleContent?: React.ReactNode;
@@ -31,7 +31,7 @@ export default function Navbar({
 	searchStatus,
 }: NavbarProps) {
 	const [menuOpen, setMenuOpen] = useState(false);
-	const [theme, setTheme] = useState<Theme>("light");
+	const { theme, toggleTheme } = useTheme();
 	const pathname = usePathname();
 	const directoryActive = pathname === "/";
 	const savedActive = pathname === "/saved";
@@ -39,18 +39,6 @@ export default function Navbar({
 	const topNavClassName = useCompactTopNav ? `${styles.navbar_top} ${styles.navbar_top_compact}` : styles.navbar_top;
 
 	useEffect(() => setMenuOpen(false), [pathname]);
-
-	useEffect(() => {
-		const storedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
-		setTheme(storedTheme === "dark" ? "dark" : "light");
-	}, []);
-
-	const toggleTheme = () => {
-		const nextTheme: Theme = theme === "dark" ? "light" : "dark";
-		document.documentElement.dataset.theme = nextTheme;
-		window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
-		setTheme(nextTheme);
-	};
 
 	const showFeelingLucky = false;
 	return (

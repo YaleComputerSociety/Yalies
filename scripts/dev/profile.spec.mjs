@@ -345,64 +345,21 @@ for (const width of [1280, 375]) {
   });
 }
 
-for (const [width, columns] of [[390, 1], [900, 3], [1280, 4]]) {
-  test(`directory at ${width}px has finite ID rows and remembers Classic`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 850 });
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    const college = "Berkeley College";
-    const people = Array.from({ length: columns + 1 }, (_, i) => ({
-      ...student, netid: "peer" + i, first_name: "Alex" + i, year: 2028 + i % 2, college,
-      yalemoji: profileResponses[API.profileMeYaleMoji].yalemoji,
-    }));
-    await intercept(page, {
-      ...profileResponses,
-      [API.filters]: { school: ["Yale College"], year: [2028, 2029], college: [college], major: ["History"] },
-      [API.profileMeFull]: { profile: { netid: student.netid }, person: { ...student, college } },
-    }, (route, path) => path === API.people ? route.fulfill({ json: people }) : route.abort());
-    await page.goto(web);
-    const compact = width <= 1024;
-    if (compact) await page.getByLabel("Directory options").click();
-    await expect(page.getByRole("button", { name: /feeling lucky/i })).toHaveCount(0);
-    await page.getByRole("button", { name: "Cards", exact: true }).click();
-    const birthdays = page.getByRole("region", { name: "Birthdays Today" });
-    await expect(page.getByRole("region", { name: "People in Berkeley College" })).toBeVisible();
-    const cards = birthdays.locator("[data-yalemoji-expanded]");
-    await expect(cards).toHaveCount(columns + 1);
-    const box = await cards.first().boundingBox();
-    expect(box.width / box.height).toBeCloseTo(53.98 / 85.6, 2);
-    expect((await birthdays.boundingBox()).width).toBeCloseTo(columns * box.width + (columns - 1) * 16, 0);
-    if (columns === 1) {
-      const behind = await cards.nth(1).boundingBox();
-      expect(behind.y).toBeLessThan(box.y);
-      expect(behind.width).toBeLessThan(box.width);
-      expect(behind.x).toBeLessThan(box.x + box.width);
-      await expect(birthdays.getByText("1 / 2")).toBeVisible();
-    }
-    const next = birthdays.getByRole("button", { name: /Next cards/ });
-    await next.click();
-    await expect(next).toBeDisabled();
-    if (columns === 1) {
-      await expect(birthdays.getByText("2 / 2")).toBeVisible();
-      expect((await cards.nth(1).boundingBox()).width).toBeCloseTo(box.width, 0);
-    }
-    await birthdays.getByRole("button", { name: /Previous cards/ }).click();
-    await expect(next).toBeEnabled();
-    const input = page.getByRole("searchbox", { name: "Search Yalies" });
-    await input.fill("Alex");
-    await input.press("Enter");
-    await expect(page.getByRole("region", { name: "Class of 2029" })).toBeVisible();
-    await expect(birthdays).toHaveCount(0);
-    const classic = page.getByRole("button", { name: "Classic", exact: true });
-    await classic.click();
-    await page.reload();
-    if (compact) await page.getByLabel("Directory options").click();
-    await expect(page.getByRole("button", { name: "Cards", exact: true })).toBeVisible();
-  });
-}
+test("a saved card view preference still shows the grid", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("yalies-view", "cards"));
+  await intercept(page, profileResponses, (route, path) =>
+    path === API.people ? route.fulfill({ json: [student] }) : route.abort());
+  await page.goto(web);
+  await expect(page.getByRole("heading", { level: 3 })).toHaveCount(2);
+  await expect(page.getByRole("button", { name: /^(Cards|Classic)$|cards in/ })).toHaveCount(0);
+});
 
 test("Composer decorates original text and card filters keep the clicked person first", async ({ page }) => {
   const college = "Berkeley College";
   const major = "Computer Science";
+  // A search for a subject sends every major that includes it.
+  const csMajors = [major, "Computer Science & Econ", "Computer Science & Mathematics", "Computer Science & Psychology",
+    "Computing and the Arts", "Computing & Linguistics", "Elec Engineering & Comp Sci"];
   const alex = { ...student, college, major, year: 2029 };
   const peer = { ...alex, first_name: "Sam", netid: "demo2" };
   let last;
@@ -418,34 +375,49 @@ test("Composer decorates original text and card filters keep the clicked person 
     return route.fulfill({ json: body.query ? [alex] : [peer, alex] });
   });
   await page.goto(web);
-  await page.getByRole("button", { name: "Cards", exact: true }).click();
   await expect(page.getByRole("group", { name: "Search mode" })).toHaveCount(0);
   const input = page.getByRole("searchbox", { name: "Search Yalies" });
   await input.fill("Girls in berekely");
   await expect(input).toHaveText("Girls in berekely");
   await expect(input.locator("span")).toHaveCount(0);
   await input.press("Space");
+  await expect(input.locator("span")).toHaveCount(0);
+  await input.blur();
   await expect(input.locator("span")).toHaveCount(1);
   await expect(input.locator('[data-field="college"]')).toHaveText("in berekely");
+  expect(last?.filters?.college).toBeUndefined();
+  // The crest sits between "in" and the college.
+  const crest = await page.locator("[data-filter-icon]").boundingBox();
+  const word = await input.locator("[data-term]").boundingBox();
+  const cue = await input.locator("[data-field] strong").boundingBox();
+  await expect(input.locator("[data-term]")).toHaveText("berekely");
+  expect(crest.x).toBeGreaterThanOrEqual(cue.x + cue.width - 1);
+  expect(Math.abs(crest.x - word.x)).toBeLessThan(1);
   await input.fill("People not in Franklin");
-  await input.press("Space");
+  await expect(input.locator("[data-excluded]")).toHaveCount(0);
+  await input.blur();
   await expect(input.locator("[data-excluded]")).toHaveText("not in Franklin");
+  await expect(input.locator("[data-excluded] [data-term]")).toHaveText("Franklin");
+  await input.fill("Alex.Lee@yale.edu");
+  await input.press("Enter");
+  await expect.poll(() => last).toMatchObject({ query: null, filters: { email: ["alex.lee@yale.edu"] } });
+  await expect(page.getByRole("button", { name: "Edit email “alex.lee@yale.edu”" })).toBeVisible();
   await input.fill("CS Majors in BK");
   await input.press("Enter");
   await expect.poll(() => last).toMatchObject({
-    submission: "CS Majors in BK", natural: true, query: null, filters: { major: [major], college: [college] },
+    submission: "CS Majors in BK", natural: true, query: null, filters: { major: csMajors, college: [college] },
   });
   await expect(input).toHaveText("CS Majors in BK");
   await input.fill("Alex studying CS");
   await input.press("Enter");
   await expect.poll(() => last?.query).toBe("Alex");
   await page.getByRole("button", { name: "Filter by Berkeley College" }).first().click();
-  await expect.poll(() => last).toMatchObject({ query: null, filters: { major: [major], college: [college] } });
-  const matches = page.getByRole("region", { name: "Similar people" });
-  await expect(matches.getByRole("heading", { level: 3 })).toHaveText(["Alex Lee", "Sam Lee"]);
+  await expect.poll(() => last).toMatchObject({ query: null, filters: { major: csMajors, college: [college] } });
+  await expect(page.getByText("Similar people")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Alex Lee", "Sam Lee"]);
 });
 
-test("composer accepts hints, explains hometowns, and prevents mixed name modes", async ({ page }) => {
+test("composer waits for Enter, explains hometowns, and prevents mixed name modes", async ({ page }) => {
   let last;
   await intercept(page, { ...profileResponses, [API.filters]: { school: ["Yale College"] } }, (route, path) => {
     if (path === API.peopleListMatches) return route.fulfill({ json: { netids: [], count: 0 } });
@@ -457,17 +429,15 @@ test("composer accepts hints, explains hometowns, and prevents mixed name modes"
   await page.goto(web);
   const input = page.getByRole("searchbox");
   await input.fill("td");
-  await expect(input).toHaveAttribute("data-suggestion", " college");
   await expect(input.locator("[data-field]")).toHaveCount(0);
-  await input.fill("td ");
-  await expect(input).toHaveAttribute("data-suggestion", "college");
   await input.press("Enter");
-  await expect(input).toHaveText("td college");
+  await expect(input.locator('[data-field="college"]')).toHaveText("td");
   await input.fill("td init");
   await input.press("Enter");
-  await expect(input).toHaveText("td initials");
+  await expect(input.locator('[data-field="initials"]')).toHaveText("td init");
   await expect.poll(() => last).toMatchObject({ searchMode: "initials", query: "td" });
   await input.fill("people without cs major ");
+  await input.blur();
   const phrase = input.locator('[data-field="major"]');
   await expect(phrase).toHaveText("without cs major");
   await expect(phrase.locator("strong")).toHaveText(["without", "major"]);
@@ -481,7 +451,16 @@ test("composer accepts hints, explains hometowns, and prevents mixed name modes"
   await page.getByLabel("Filter phrase").fill("econ major");
   await page.getByRole("dialog", { name: "Edit filter" }).getByText("Save").click();
   await expect(input).toHaveText("people econ major");
-  await expect.poll(() => last?.filters).toMatchObject({ major: ["Economics"] });
+  await expect.poll(() => last?.filters?.major).toContain("Economics");
+  // A typo is fixed in the box. Typing it again keeps it, here as a city.
+  await input.fill("Girls in berekely");
+  await input.press("Enter");
+  await expect(input).toHaveText("Girls in berkeley");
+  await expect.poll(() => last?.filters).toMatchObject({ college: ["Berkeley College"] });
+  await input.fill("Girls in berekely");
+  await input.press("Enter");
+  await expect(input).toHaveText("Girls in berekely");
+  await expect.poll(() => last?.filters).toMatchObject({ city: ["Berekely"] });
   await input.fill("grand rapids mi");
   await input.press("Enter");
   await page.getByRole("button", { name: /Edit city, state/ }).click();
@@ -491,14 +470,14 @@ test("composer accepts hints, explains hometowns, and prevents mixed name modes"
   await expect.poll(() => last?.exclude_filters).toMatchObject({ city_state: ["Grand Rapids, MI"] });
   await input.fill("Alex or YF initials ");
   const issue = page.getByRole("search").locator("p[role=status]");
-  await expect(issue).toBeVisible();
+  await expect(issue).toHaveCount(0);
   const before = last;
   await input.press("Enter");
   await expect(issue).toBeVisible();
   expect(last).toBe(before);
-  await input.fill("alex chen berkeley bro");
+  await input.fill("alex chen berkeley Bro");
   await input.press("Enter");
-  await expect.poll(() => last?.filters).toMatchObject({ name: ["alex chen", "bro"], college: ["Berkeley College"] });
+  await expect.poll(() => last?.filters).toMatchObject({ name: ["alex chen", "Bro"], college: ["Berkeley College"] });
 });
 
 for (const control of ["Clear search", "Remove"]) {
@@ -522,42 +501,6 @@ for (const control of ["Clear search", "Remove"]) {
   });
 }
 
-test("card photos stay one size while long details shrink to fit @safari", async ({ page }) => {
-  const people = [
-    { major: "History", address: "New Haven, CT" },
-    { major: "Russ, E Eur & Eurasian Studies", address: "London, United Kingdom" },
-    { major: "Near Eastern Languages & Civs", address: "San Buenaventura (Ventura), CA", year: 2028, college: "Visiting International Student" },
-  ].map((details, i) => ({ netid: "fit" + i, first_name: "Christopher", last_name: "Venkataraman", college: "Berkeley College",
-    college_code: i < 2 ? "BK" : undefined, year: 2029, birth_month: 9, birth_day: 27, email: "a@example.com", ...details }));
-  await page.addInitScript(() => localStorage.setItem("yalies-view", "cards"));
-  await intercept(page, profileResponses, (route, path) => {
-    if (path !== API.people) return route.abort();
-    const { filters } = route.request().postDataJSON();
-    return route.fulfill({ json: filters?.birth_month || filters?.college ? [] : people });
-  });
-  for (const width of [1280, 390]) {
-    await page.setViewportSize({ width, height: 900 });
-    await page.goto(web);
-    const cards = page.locator("[data-yalemoji-expanded]");
-    await expect(cards).toHaveCount(people.length);
-    const read = () => cards.evaluateAll(all => all.map(card => {
-      const body = card.querySelector("h3").parentElement;
-      const [head, name, chips, contacts] = body.children;
-      return {
-        photo: head.offsetHeight,
-        clear: chips.offsetTop >= name.offsetTop + name.offsetHeight - 1
-          && chips.offsetTop + chips.offsetHeight <= contacts.offsetTop + 1 && body.scrollHeight <= body.clientHeight + 1,
-        text: parseFloat(getComputedStyle(chips.firstElementChild).fontSize),
-      };
-    }));
-    await expect.poll(async () => (await read()).every(card => card.clear)).toBe(true);
-    const [short, long, longest] = await read();
-    expect(new Set([short.photo, long.photo, longest.photo]).size).toBe(1);
-    expect(long.text).toBeLessThan(short.text);
-    expect(longest.text).toBeGreaterThan(8);
-  }
-});
-
 test("the search sits in the desktop navbar and folds its options on phones @safari", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await intercept(page, profileResponses, (route, path) =>
@@ -574,10 +517,18 @@ test("the search sits in the desktop navbar and folds its options on phones @saf
     await expect(input).toHaveAttribute("enterkeyhint", "search");
     const height = async () => (await composer.boundingBox()).height;
     const closed = await height();
+    const hint = composer.getByText("K", { exact: true });
+    await expect(hint).toHaveCount(desktop ? 1 : 0);
+    if (desktop) {
+      expect((await composer.boundingBox()).width).toBeCloseTo(1280 * 0.288 + 56, 0);
+      await page.keyboard.press("ControlOrMeta+k");
+      await expect(input).toBeFocused();
+    }
 
     await composer.getByRole("button", { name: "Try “People in Berkeley”" }).click();
     await expect(input).toHaveText("People in Berkeley");
     await expect(input).toBeFocused();
+    await expect(hint).toHaveCount(0);
     expect(await height()).toBeCloseTo(closed, 0);
 
     // The filter popup must open above the sticky navbar.
@@ -590,12 +541,10 @@ test("the search sits in the desktop navbar and folds its options on phones @saf
     await expect(input).toHaveText("");
 
     const add = composer.getByRole("button", { name: "Add all to list" });
-    const cards = composer.getByRole("button", { name: "Cards", exact: true });
     const options = composer.getByRole("button", { name: "Directory options" });
     if (desktop) {
       await expect(options).toHaveCount(0);
       await expect(add).toBeVisible();
-      await expect(cards).toBeVisible();
       continue;
     }
     expect(closed).toBeLessThan(60);
@@ -603,10 +552,9 @@ test("the search sits in the desktop navbar and folds its options on phones @saf
     await options.click();
     await expect(options).toHaveAttribute("aria-expanded", "true");
     await expect(add).toBeVisible();
-    await expect(cards).toBeVisible();
     expect(await height()).toBeGreaterThan(closed + 30);
     await page.keyboard.press("Escape");
-    await expect(cards).toBeHidden();
+    await expect(add).toBeHidden();
     await expect.poll(height).toBeCloseTo(closed, 0);
   }
 });

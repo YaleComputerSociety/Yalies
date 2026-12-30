@@ -7,10 +7,6 @@ export default function WhatsNew() {
 		<p>Try <strong>CS majors in BK</strong> in the search box. Press Enter to apply the
 			Computer Science and Berkeley College filters. Tap a college, major or location
 			on someone’s card to keep them first while you explore other matches.</p>
-		<h2>Browse by card</h2>
-		<p>Swipe through today’s birthdays, meet people in your residential college and
-			browse results by class year. Choose Classic in the <a href="/">options below the search box</a>
-			to return to the original grid.</p>
 		<h2>Make your card yours</h2>
 		<p>Visit <a href="/profile">your profile</a> to set up a YaleMoji or request a correction.</p>
 		<h2>Remember who you met</h2>

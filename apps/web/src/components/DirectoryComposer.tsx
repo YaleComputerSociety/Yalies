@@ -3,16 +3,16 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { COLLEGE_SHIELDS } from "@/consts";
 import { COLLEGE_ABBREVIATIONS } from "@/helpers/cardLabels";
-import { acceptPrediction, committedPhrases, editAnnotation, naturalSearch, prediction, replacePhrase, type Annotation, type Phrase } from "@/helpers/naturalSearch";
+import { carryPhrases, committedPhrases, editAnnotation, naturalSearch, replacePhrase, type Annotation, type Phrase } from "@/helpers/naturalSearch";
 import { createPortal } from "react-dom";
 import { US_STATES } from "yalies-shared";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faHouse, faCakeCandles, faGraduationCap, faBookmark, faUsers, faIdCard } from "@fortawesome/free-solid-svg-icons";
+import { faHouse, faCakeCandles, faGraduationCap, faBookmark, faUsers, faIdCard, faEnvelope } from "@fortawesome/free-solid-svg-icons";
 import MajorIcon, { majorColor } from "./MajorIcon";
 import { usePopoverPosition } from "@/hooks/usePopoverPosition";
 import styles from "./directorycomposer.module.scss";
 
-const examples = ["People in Berkeley", "People I might know", "People with a Yalemoji",
+const examples = ["People in Berkeley", "People with a Yalemoji",
 	"People not in Franklin", "September birthdays", "No Feb or Mar birthdays", "CS majors in BK"];
 // Accent swatches from the bundled college shields, with darker gold for contrast.
 const colors: Record<string, string> = {
@@ -23,8 +23,8 @@ const colors: Record<string, string> = {
 
 const labels = {
 	college: "college", major: "major", year: "class year", address_country: "home country",
-	address_state: "home state", city_state: "city, state", birth_date: "birthday", name: "name",
-	initials: "initials", netid: "NetID", upi: "UPI", is_saved: "saved contacts",
+	address_state: "home state", city: "home city", city_state: "city, state", birth_date: "birthday", name: "name",
+	initials: "initials", netid: "NetID", upi: "UPI", email: "email", is_saved: "saved contacts",
 	has_yalemoji: "people with a YaleMoji", suggested: "people you might know",
 };
 
@@ -43,9 +43,9 @@ function FilterIcon({ mark }: { mark: Annotation }) {
 	if(mark.field === "has_yalemoji") return <i aria-hidden="true" className={styles.yalemoji} />;
 	if(mark.field === "major") return <MajorIcon major={mark.value} />;
 	if(mark.field === "college") return <img alt="" src={COLLEGE_SHIELDS[COLLEGE_ABBREVIATIONS[mark.value]]} />;
-	const icon = { city_state: faHouse, address_state: faHouse, address_country: faHouse, year: faGraduationCap,
+	const icon = { city: faHouse, city_state: faHouse, address_state: faHouse, address_country: faHouse, year: faGraduationCap,
 		birth_date: faCakeCandles, is_saved: faBookmark, suggested: faUsers,
-		netid: faIdCard, upi: faIdCard }[mark.field];
+		netid: faIdCard, upi: faIdCard, email: faEnvelope }[mark.field];
 	return <FontAwesomeIcon icon={icon} />;
 }
 
@@ -73,7 +73,7 @@ function decorate(box: HTMLElement, text: string, marks: Phrase[]) {
 		if(mark.from > cursor) fragment.append(text.slice(cursor, mark.from));
 		const span = document.createElement("span");
 		span.dataset.field = mark.field;
-		span.dataset.key = [mark.start, mark.field, mark.excluded, mark.field === "name" ? "" : mark.value].join(":");
+		span.dataset.key = [mark.field, mark.excluded, mark.field === "name" ? "" : mark.value].join(":");
 		if(!previous.has(span.dataset.key)) span.dataset.enter = "";
 		if(mark.excluded) span.dataset.excluded = "";
 		const code = mark.field === "college" ? COLLEGE_ABBREVIATIONS[mark.value] : null;
@@ -85,10 +85,19 @@ function decorate(box: HTMLElement, text: string, marks: Phrase[]) {
 			const cue = document.createElement("strong");
 			cue.textContent = text.slice(start, end);
 			span.append(cue);
+			return cue;
 		};
 		qualifier(mark.from, mark.valueStart);
-		if(mark.valueStart < mark.valueEnd) span.append(text.slice(mark.valueStart, mark.valueEnd));
-		qualifier(mark.valueEnd, mark.to);
+		// The icon sits beside the term itself, after words such as "in" or "not from".
+		let term: HTMLElement | undefined;
+		if(mark.valueStart < mark.valueEnd) {
+			term = document.createElement("i");
+			term.textContent = text.slice(mark.valueStart, mark.valueEnd);
+			span.append(term);
+		}
+		const rest = qualifier(mark.valueEnd, mark.to);
+		term ??= rest;
+		if(term) term.dataset.term = "";
 		fragment.append(span);
 		cursor = mark.to;
 	}
@@ -116,11 +125,13 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 	addAll: ReactNode;
 	children: ReactNode;
 }) {
-	const parsed = useMemo(() => naturalSearch(value), [value]);
-	const suffix = useMemo(() => prediction(value, parsed), [value, parsed]);
-	const complete = submitted ? value : value.replace(/\S+$/, "");
-	const marks = useMemo(() => committedPhrases(complete, true), [complete]);
-	const [showIssue, setShowIssue] = useState(false);
+	// Parse only a submitted search, or the text left behind when the box loses focus.
+	const [settled, setSettled] = useState<string | null>(null);
+	const evaluated = submitted || settled === value;
+	const shown = useRef<{ text: string; marks: Phrase[] }>({ text: "", marks: [] });
+	const marks = useMemo(() => evaluated ? committedPhrases(value)
+		: carryPhrases(shown.current.marks, shown.current.text, value), [evaluated, value]);
+	const issue = useMemo(() => evaluated ? naturalSearch(value).issue : null, [evaluated, value]);
 	const [draft, setDraft] = useState("");
 	const previousFlip = useRef<{ before: string; after: string; index: number } | null>(null);
 	const trigger = useRef<HTMLButtonElement | null>(null);
@@ -133,8 +144,18 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 	const composing = useRef(false);
 	const [example, setExample] = useState(0);
 	const [focused, setFocused] = useState(false);
+	const [shortcutKey, setShortcutKey] = useState("");
+	useEffect(() => setShortcutKey(/Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘" : "Ctrl"), []);
+	// Keep the search line mounted until it finishes fading out.
+	const [progress, setProgress] = useState(busy);
+	useEffect(() => {
+		if(busy) { setProgress(true); return; }
+		const timer = setTimeout(() => setProgress(false), 550);
+		return () => clearTimeout(timer);
+	}, [busy]);
 	useLayoutEffect(() => {
 		setActive(null);
+		shown.current = { text: value, marks };
 		const box = input.current!;
 		if(!composing.current) decorate(box, value, marks);
 		// Buttons sit outside the editable tree. Their hit targets follow the
@@ -143,11 +164,11 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 			const origin = box.getBoundingClientRect();
 			const buttons = box.parentElement!.querySelectorAll<HTMLButtonElement>("[data-filter-icon]");
 			box.querySelectorAll("span[data-field]").forEach((span, i) => {
-				const rect = span.getClientRects()[0];
+				const rect = (span.querySelector("[data-term]") ?? span).getClientRects()[0];
 				const button = buttons[i];
 				if(!rect || !button) return;
 				button.style.left = rect.left - origin.left + "px";
-				button.style.top = rect.top - origin.top + rect.height / 2 - 1.5 + "px";
+				button.style.top = rect.top - origin.top + rect.height / 2 + "px";
 				button.style.color = getComputedStyle(span).getPropertyValue("--accent");
 			});
 		};
@@ -192,7 +213,6 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 	function edit() {
 		if(composing.current) return;
 		const text = (input.current?.textContent ?? "").replace(/[\r\n\u00a0]/g, " ").slice(0, 200);
-		setShowIssue(false);
 		previousFlip.current = null;
 		if(text === value) decorate(input.current!, text, marks);
 		else change(text);
@@ -205,24 +225,23 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 		});
 	}
 	function apply() {
-		if(parsed.issue) { setShowIssue(true); return; }
+		setSettled(value);
+		if(naturalSearch(value).issue) return;
 		setActive(null);
-		submit(acceptPrediction(value));
+		submit(value.trimEnd());
 		input.current?.blur();
 	}
 	function adjust(action: "remove" | "invert" | "save") {
 		if(!active) return;
 		const index = marks.indexOf(active);
 		const last = previousFlip.current;
-		const next = action === "save" ? replacePhrase(complete, active, draft)
-			: action === "invert" && last?.after === complete && last.index === index ? last.before
-				: editAnnotation(complete, active, action);
-		previousFlip.current = action === "invert" ? { before: complete, after: next, index } : null;
+		const next = action === "save" ? replacePhrase(value, active, draft)
+			: action === "invert" && last?.after === value && last.index === index ? last.before
+				: editAnnotation(value, active, action);
+		previousFlip.current = action === "invert" ? { before: value, after: next.trimEnd(), index } : null;
 		setActive(null);
-		// Editing a committed tag should never submit the partial word after it.
-		const pending = value.slice(complete.length);
-		if(pending) change([next.trimEnd(), pending].filter(Boolean).join(" "));
-		else submit(next.trimEnd());
+		setSettled(next.trimEnd());
+		submit(next.trimEnd());
 		input.current?.focus();
 	}
 	const changed = active && draft !== value.slice(active.from, active.to);
@@ -231,22 +250,22 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 			<div className={styles.body}>
 				{!value && <span aria-hidden="true" key={example} className={styles.hint}>{examples[example]}</span>}
 				<div className={styles.editor} ref={input}
-					data-suggestion={focused && !submitted && suffix ? (/\s$/.test(value) || suffix === "ials" ? "" : " ") + suffix : undefined} role="searchbox" aria-label="Search Yalies"
+					role="searchbox" aria-label="Search Yalies"
 					aria-keyshortcuts="Control+K Meta+K" contentEditable="plaintext-only" spellCheck={false}
 					autoCapitalize="off" autoCorrect="off" onInput={edit}
 					// React only types this hint on inputs. It labels the phone keyboard's return key.
 					{...{ enterKeyHint: "search" }}
 					onCompositionStart={() => { composing.current = true; }}
 					onCompositionEnd={() => { composing.current = false; edit(); }}
-					onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+					onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); setSettled(value); }}
 					onKeyDown={event => {
 						if(composing.current || event.nativeEvent.isComposing) return;
 						if(event.key === "Enter") {
 							event.preventDefault();
 							apply();
-						} else if(event.key === "Tab" && !event.shiftKey && (!value || suffix)) {
+						} else if(event.key === "Tab" && !event.shiftKey && !value) {
 							event.preventDefault();
-							insert(value ? acceptPrediction(value) : examples[example]);
+							insert(examples[example]);
 						}
 					}} />
 				{marks.map(mark => <button type="button" key={mark.start} data-filter-icon=""
@@ -280,6 +299,9 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 					</div>
 				</div>, document.body)}
 			</div>
+			{inNavbar && !value && shortcutKey && <span className={styles.shortcut} aria-hidden="true">
+				<kbd>{shortcutKey}</kbd><kbd>K</kbd>
+			</span>}
 			<button type="button" className={styles.tool} data-filled={!!value || undefined}
 				aria-label={value ? "Clear search" : `Try “${examples[example]}”`} onClick={() => {
 					if(value) {
@@ -293,8 +315,11 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 				aria-expanded={expanded} aria-controls={drawerId} onClick={() => setExpanded(!expanded)}>
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
 			</button>}
+			{inNavbar && (busy || progress) && <div className={styles.progress} aria-hidden="true">
+				<div data-done={!busy || undefined} />
+			</div>}
 		</div>
-		{parsed.issue && (showIssue || complete === value) && <p className={styles.issue} role="status">{parsed.issue}</p>}
+		{issue && <p className={styles.issue} role="status">{issue}</p>}
 		<div id={drawerId} className={styles.drawer} data-open={inNavbar || expanded || undefined}>
 			<div className={styles.options}>
 				{addAll}
