@@ -170,3 +170,10 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/migrations/reset-legacy-sear
 
 Backups and analytics are separate. The private history window is a read restriction only.
 Encrypted entries remain in PostgreSQL beyond 24 hours.
+
+## Optional Tether integration
+
+Follow [Tether deployment and verification](tether.md) before enabling the API flag.
+Apply `apps/api/migrations/20261230_tether.sql` first. Reserve `/api/tether/*` on the
+public API ahead of admin proxy rules, and exclude sensitive request URLs from logs
+on both services. Keep provider grants unset until each registration is approved.

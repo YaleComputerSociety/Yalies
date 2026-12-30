@@ -341,7 +341,7 @@ export default class PeopleRouter {
 		res.status(200).json(suggestions);
 	};
 
-	getPeople = async (req: Request, res: Response, listMatches = false) => {
+	getPeople = async (req: Request, res: Response, listMatches = false, friendIds?: string[]) => {
 		if (req.body.query != null && (typeof req.body.query !== "string" || req.body.query.length > 200)) {
 			res.status(400).send("Search query must be a string of at most 200 characters");
 			return;
@@ -395,7 +395,7 @@ export default class PeopleRouter {
 		// Private saves are available only to the login session, not directory API keys.
 		const savedOwnerNetid = !req.headers.authorization && req.isAuthenticated() ? req.netid : undefined;
 		const submission = req.body.submission;
-		if(savedOwnerNetid && !listMatches && page === 0 && typeof submission === "string"
+		if(!friendIds && savedOwnerNetid && !listMatches && page === 0 && typeof submission === "string"
 			&& submission.trim() && submission.length <= 200) {
 			try {
 				await DirectoryPerson.sequelize!.query(
@@ -410,7 +410,7 @@ export default class PeopleRouter {
 		const cacheKey = getCacheKey(req.netid, `${searchMode}:${query}`, filtersRaw, excludedFilters, page, pageSize,
 			randomSeed, yalemojiBrowse, restrictBirthdays, savedOwnerNetid);
 		const revision = await this.readRevision();
-		const entry = listMatches ? undefined : searchCache.get(cacheKey);
+		const entry = friendIds || listMatches ? undefined : searchCache.get(cacheKey);
 		const cached = entry && Date.now() - entry.timestamp < SEARCH_CACHE_TTL_MS ? entry : undefined;
 		// A major edit can change membership even on a previously empty page.
 		const matchesMajor = Object.hasOwn(filtersRaw, "major") || Object.hasOwn(excludedFilters, "major")
@@ -470,6 +470,7 @@ export default class PeopleRouter {
 				};
 			}
 		}
+		if(friendIds) where = andWhere(where, { netid: { [Op.in]: friendIds } });
 		where = andWhere(where, buildLocationIncludesWhere(filtersRaw));
 		where = andWhere(where, buildExcludedFiltersWhere(excludedFilters));
 		const initialsWhere: WhereOptions<DirectoryPerson>[] = getFilterValues(filtersRaw, "initials")
@@ -701,7 +702,7 @@ export default class PeopleRouter {
 
 		// Rebuilding a live page must not count as another discovery or extend its TTL.
 		let timestamp = cached?.timestamp ?? Date.now();
-		if(query && !cached) {
+		if(!friendIds && query && !cached) {
 			// Legacy two-letter queries use initials even without an explicit mode.
 			const recordedSearchMode = searchMode === "default" && /^[a-z]{2}$/i.test(query) ? "initials" : searchMode;
 			try {
@@ -720,7 +721,7 @@ export default class PeopleRouter {
 			}
 		}
 
-		if(searchCache.get(cacheKey) === entry) {
+		if(!friendIds && searchCache.get(cacheKey) === entry) {
 			searchCache.set(cacheKey, { data: json, timestamp, revision, hiddenBirthdays });
 			pruneCache();
 		}

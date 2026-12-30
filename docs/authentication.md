@@ -18,3 +18,12 @@ development authentication. A completed Yale CAS login still needs a real Yale
 account to verify; the integration tests use isolated test identities.
 
 Continue with Yalies is an OIDC provider in the API. Keep signing keys, subject secret, and cookie keys stable across deployments. See the [integration reference](continue-with-yalies.md) for endpoints, scopes, client registration, and local tests. The [rollout procedure](continue-with-yalies-deploy.md) covers the existing Yuttler integration and rollback state.
+
+## Tether
+
+[Tether's dedicated handoff](tether.md) uses the same Passport session and CAS strategy.
+Each pending login uses a separate browser proof and PostgreSQL transaction.
+Tether receives only the verified NetID on exchange. It issues its own session and
+manages product participation and endpoint choices centrally. Signing in does
+not enable Yalies data sharing. Public Continue with
+Yalies clients retain their existing consent and pairwise subject rules.

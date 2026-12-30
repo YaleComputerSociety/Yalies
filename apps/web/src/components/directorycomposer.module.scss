@@ -309,3 +309,35 @@
 	}
 }
 @keyframes turn { to { --turn: 100px; } }
+
+.composer.landing {
+	width: 100%;
+	text-align: left;
+	margin: 0;
+	padding: 8px 9px 8px clamp(16px, 3vw, 26px);
+	border-radius: 32px;
+	border: 1px solid color-mix(in srgb, var(--color-primary) 22%, var(--color-surface));
+	background: var(--color-surface);
+	box-shadow: 0 10px 38px #002e6214, 0 2px 5px #0019310d;
+	&:focus-within {
+		border-color: var(--color-primary-light);
+		box-shadow: 0 0 0 4px var(--color-primary-subdued), 0 12px 30px #002e6214;
+	}
+	.body { font-size: clamp(16px, 2vw, 19px); }
+	.hint > span {
+		display: inline-flex;
+		align-items: center;
+		gap: .24em;
+		vertical-align: bottom;
+		font-weight: 500;
+		img, svg { width: 1em; height: 1.1em; object-fit: contain; }
+	}
+	.launch {
+		width: 44px;
+		height: 44px;
+		border-radius: 50%;
+		background: var(--color-primary);
+		color: var(--color-surface);
+		&:hover { background: var(--color-primary-hover); }
+	}
+}

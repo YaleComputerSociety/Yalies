@@ -1,5 +1,5 @@
 "use client";
-import { API_URL } from "@/consts";
+import { API_URL, TETHER_URL } from "@/consts";
 import { splitFilterSelections } from "@/helpers/filterSelection";
 import Notifications from "@/components/Notifications";
 import { fixTypos, naturalSearch, promptForCard, addTags, type SearchTag, type NameMode } from "@/helpers/naturalSearch";
@@ -13,7 +13,7 @@ import DirectoryComposer from "@/components/DirectoryComposer";
 import BirthdaySection from "@/components/BirthdaySection";
 import PersonModal from "@/components/PersonModal";
 import MobileLoadingOverlay from "@/components/MobileLoadingOverlay";
-import { getHomeCache, setHomeCache, invalidateHomeCache } from "@/hooks/useHomeCache";
+import { getHomeCache, setHomeCache, invalidateHomeCache, takeFriendsSearch } from "@/hooks/useHomeCache";
 import { appendPeopleBatch, orderByPhoto, prepareResults } from "@/helpers/yalemojiOrdering";
 
 const PAGE_SIZE = 20;
@@ -79,7 +79,7 @@ export default function HomePage() {
 	const listMatchRequest = useMemo(() => {
 		const hasSelectedFilter = Object.entries(filters ?? {}).some(([field, values]) =>
 			values.some(value => field !== "school" || value !== YALE_COLLEGE));
-		if(!isAuthenticated || !filters || (!hasSelectedFilter && !query)) return null;
+		if(!isAuthenticated || !filters || filters.friends?.length || (!hasSelectedFilter && !query)) return null;
 		const { filterObject, excludedFilterObject } = splitFilterSelections(filters);
 		return JSON.stringify({
 			query: query || null, searchMode, filters: filterObject, exclude_filters: excludedFilterObject,
@@ -134,6 +134,8 @@ export default function HomePage() {
 
 		const { filterObject, excludedFilterObject } = splitFilterSelections(filters);
 
+		const friends = Boolean(filterObject.friends?.length);
+		delete filterObject.friends;
 		setIsSearching(true);
 		setSearchError(null);
 		const submission = currentPage === 0 && pendingSubmission.current?.query === query ? pendingSubmission.current.text.trim() : "";
@@ -141,14 +143,14 @@ export default function HomePage() {
 		const yalemojiBrowse = query.length === 0 && filtersAreDefaultBrowse(filters);
 
 		try {
-			response = await fetch(`${API_URL}${API.people}`, {
+			response = await fetch(API_URL + (friends ? "/v3/tether/friends" : API.people), {
 				method: "POST",
 				credentials: "include",
 				headers: {
 					"Content-Type": "application/json",
 				},
 				body: JSON.stringify({
-					...(submission && { submission, natural: true }),
+					...(!friends && submission && { submission, natural: true }),
 					query: query.length > 0 ? query : null,
 					searchMode,
 					filters: filterObject,
@@ -163,6 +165,7 @@ export default function HomePage() {
 			if(e instanceof DOMException && e.name === "AbortError") return;
 			if(requestVersion !== searchRequestVersion.current) return;
 			console.error(e);
+			if(friends) { setPeople([]); setHasReachedEnd(true); }
 			setSearchError("Failed to connect to the server. Please try again.");
 			setIsSearching(false);
 			return;
@@ -175,6 +178,13 @@ export default function HomePage() {
 			return;
 		}
 		if(!response.ok) {
+			if(friends) {
+				setPeople([]);
+				setHasReachedEnd(true);
+				setIsSearching(false);
+				setSearchError(response.status === 403 ? "CourseTable friends access is disabled." : "CourseTable friends are unavailable right now.");
+				return;
+			}
 			if(response.status === 401) {
 				setAuthenticated(false);
 				setUnauthenticated(true);
@@ -216,7 +226,7 @@ export default function HomePage() {
 		setHasReachedEnd(newPeople.length < PAGE_SIZE);
 		setIsSearching(false);
 
-		if(newPeople.length === PAGE_SIZE) {
+		if(!friends && newPeople.length === PAGE_SIZE) {
 			fetch(`${API_URL}${API.people}`, {
 				method: "POST",
 				credentials: "include",
@@ -307,7 +317,7 @@ export default function HomePage() {
 	}, [filters, query, searchMode, browseSeed]);
 
 	useEffect(() => {
-		if (filters && !isSearching && (people.length > 0 || hasReachedEnd)) {
+		if (filters && !filters.friends?.length && !isSearching && (people.length > 0 || hasReachedEnd)) {
 			setHomeCache({
 				people,
 				birthdayPeople,
@@ -332,7 +342,7 @@ export default function HomePage() {
 		pendingSubmission.current = parsed.marks.length ? { text: parsed.history, query: parsed.text } : null;
 		setPrompt(text);
 		setSearchboxText(text);
-		setPinned(pin);
+		setPinned(parsed.tags.some(tag => tag.field === "friends") ? null : pin);
 		setSearchMode(parsed.mode);
 		setFilters(addTags(DEFAULT_FILTERS, parsed.tags));
 		setQuery(parsed.text);
@@ -348,11 +358,26 @@ export default function HomePage() {
 
 	useEffect(() => {
 		if(!isAuthenticated || isUnauthenticated) return;
-		const pending = takeLoginSearch();
+		const pending = takeFriendsSearch() ? "my CourseTable friends" : takeLoginSearch();
 		if(!pending) return;
 		runSearch(pending);
 		(document.activeElement as HTMLElement | null)?.blur();
 	}, [isAuthenticated, isUnauthenticated, runSearch]);
+
+	const friendsOnly = Boolean(filters?.friends?.length);
+	useEffect(() => {
+		if(!friendsOnly) return;
+		const refresh = () => {
+			if(document.hidden) {
+				activeSearchRequest.current?.abort();
+				searchRequestVersion.current++;
+				setPeople([]);
+				setIsSearching(true);
+			} else runSearch(prompt);
+		};
+		document.addEventListener("visibilitychange", refresh);
+		return () => document.removeEventListener("visibilitychange", refresh);
+	}, [friendsOnly, prompt, runSearch]);
 
 	if(isUnauthenticated) {
 		return (
@@ -405,7 +430,7 @@ export default function HomePage() {
 			{isCompact && composer}
 			{searchError && (
 				<div style={{ textAlign: "center", padding: "20px", color: "#dc3545" }}>
-					{searchError}
+					{searchError} {friendsOnly && <a href={TETHER_URL} rel="noreferrer">Manage connections</a>}
 				</div>
 			)}
 			<CardFilterContext.Provider value={filterFromCard}>
@@ -414,12 +439,13 @@ export default function HomePage() {
 					hasHiddenPeople={hasHiddenBirthdays}
 				/>}
 				<PeopleGrid
-					key={pinned?.netid ?? "directory"}
+					emptyMessage={friendsOnly ? (searchError ? "" : "No visible CourseTable friends match this search.") : undefined}
+					key={friendsOnly ? "friends" : pinned?.netid ?? "directory"}
 					people={visiblePeople}
 					loadMoreFunction={getPeople}
 					hasReachedEnd={hasReachedEnd}
 					isSearching={isSearching}
-					sectionTitle={pinned ? "Similar people" : suggested ? "People you might know" : browsing ? "Across Yale" : undefined}
+					sectionTitle={friendsOnly ? (people.length ? "CourseTable friends" : undefined) : pinned ? "Similar people" : suggested ? "People you might know" : browsing ? "Across Yale" : undefined}
 				/>
 			</CardFilterContext.Provider>
 			{luckyPerson && (

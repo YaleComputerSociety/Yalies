@@ -4,7 +4,7 @@ import { distance } from "./editDistance";
 import { exactMajor, isJointMajor, isSubjectWord, majorsFor, nearSubject, softMajor, SUBJECT_NAMES } from "./majorTopics";
 import { matchCase, rememberRespelling, wasRespelled } from "./typos";
 
-export type SearchField = "city" | "city_state" | "name" | "initials" | "major" | "college" | "year" | "address_state" | "address_country" | "birth_date" | "has_yalemoji" | "suggested" | "netid" | "upi" | "email" | "is_saved";
+export type SearchField = "city" | "city_state" | "name" | "initials" | "major" | "college" | "year" | "address_state" | "address_country" | "birth_date" | "has_yalemoji" | "suggested" | "netid" | "upi" | "email" | "is_saved" | "friends";
 export type SearchTag = { field: SearchField; value: string; excluded?: boolean };
 const colleges = new Map<string, string>();
 const normalize = (phrase: string) => phrase.toLowerCase().replace(/\s+and\s+/g, " & ");
@@ -576,6 +576,8 @@ export function naturalSearch(input: string, now = new Date()) {
 				tag = { field: "city_state", value: city };
 			} else if(/^(?:(?:people|students|yalies|someone) )?(?:i )?(?:might|may|would|could) know$|^people like me$|^suggestions$/.test(phrase)) {
 				tag = { field: "suggested", value: "true" };
+			} else if(/^(?:my )?(?:coursetable )?friends$/.test(phrase)) {
+				tag = { field: "friends", value: "true" };
 			} else if(/^yale[ -]?mojis?$/.test(phrase)) {
 				tag = { field: "has_yalemoji", value: "true" };
 			} else if(/^(?:my )?(?:saved contacts|saved people|saved|favorites)$/.test(phrase)) {
@@ -628,7 +630,7 @@ export function naturalSearch(input: string, now = new Date()) {
 		}
 		if(tag) {
 			negate = excludes(tag.field);
-			if(!negate || tag.field !== "suggested") {
+			if(!negate || tag.field !== "suggested" && tag.field !== "friends") {
 				if(negate) tag.excluded = true;
 				tags.push(tag);
 				marks.push({ ...tag, start: tokens[i].start, end: tokens[i + size - 1].end });
@@ -743,6 +745,7 @@ function filterPhrase(field: SearchField, value: string, excluded = false) {
 		return prefix + monthNames[Number(month) - 1] + (day ? " " + day : "") + " birthdays";
 	}
 	case "has_yalemoji": return excluded ? "without a YaleMoji" : "with a YaleMoji";
+	case "friends": return "my CourseTable friends";
 	case "suggested": return "people I might know";
 	case "is_saved": return prefix + "saved contacts";
 	default: return prefix + value;
@@ -795,7 +798,7 @@ export function phrases(input: string, marks: Annotation[]) {
 		let to = end + (suffix?.length ?? 0);
 		const college = field === "college" && input.slice(start, end).match(/\s+college$/i)?.[0];
 		const valueEnd = college ? end - college.length : end;
-		const attribute = ["has_yalemoji", "is_saved", "suggested"].includes(field);
+		const attribute = ["has_yalemoji", "is_saved", "suggested", "friends"].includes(field);
 		const prep = input.slice(boundary, from).match(/\b(?:in|at|from|with|of|on|a|the)(?:\s+(?:a|the))?\s+$/i)?.[0];
 		from -= prep?.length ?? 0;
 		const matched = mark.excluded && input.slice(boundary, from).replace(/’/g, "'").match(negationPrefix);
