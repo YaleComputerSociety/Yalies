@@ -363,9 +363,8 @@ export default class PeopleRouter {
 				}
 			}
 			if(initials?.some((v: string) => !normalizeInitials(v))) throw new Error("Invalid initials");
-			const useNames = names || excludedFilters.name || (query && searchMode !== "initials");
-			const useInitials = initials || excludedFilters.initials || (query && searchMode === "initials");
-			if((useNames && useInitials) || (query && (names || initials))) throw new Error("Use one name search mode");
+			// A name query can be narrowed by initials. Name and initials filters together match either.
+			if(query && (names || (initials && searchMode === "initials"))) throw new Error("Use a query or name filters, not both");
 		} catch(error) {
 			res.status(400).send(error instanceof Error ? error.message : "Invalid excluded filters");
 			return;
@@ -473,10 +472,9 @@ export default class PeopleRouter {
 		}
 		where = andWhere(where, buildLocationIncludesWhere(filtersRaw));
 		where = andWhere(where, buildExcludedFiltersWhere(excludedFilters));
-		if(filtersRaw.initials) {
-			where = andWhere(where, { [Op.or]: getFilterValues(filtersRaw, "initials")
-				.map(value => buildInitialsSearch(normalizeInitials(value)!)) });
-		}
+		const initialsWhere: WhereOptions<DirectoryPerson>[] = getFilterValues(filtersRaw, "initials")
+			.map(value => buildInitialsSearch(normalizeInitials(value)!));
+		if(initialsWhere.length && !filtersRaw.name) where = andWhere(where, { [Op.or]: initialsWhere });
 
 		let searchOrder: OrderItem[] | null = null;
 
@@ -585,7 +583,8 @@ export default class PeopleRouter {
 						}) as unknown as NameSearchCandidate[]);
 					for(const id of matches) ids.add(id);
 				}
-				if(!exclude || ids.size) where = andWhere(where, { id: exclude ? { [Op.notIn]: [...ids] } : { [Op.in]: [...ids] } });
+				if(!exclude) where = andWhere(where, { [Op.or]: [{ id: { [Op.in]: [...ids] } }, ...initialsWhere] });
+				else if(ids.size) where = andWhere(where, { id: { [Op.notIn]: [...ids] } });
 			}
 			let offset = page * pageSize;
 			const rankResults = !yalemojiBrowse && !listMatches && Boolean(query || isBirthdaySearch || suggested

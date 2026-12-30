@@ -912,6 +912,21 @@ test("name and initials alternatives are unioned within directory filters", asyn
 	}
 });
 
+test("names and initials combine as alternatives, or narrow one person", async () => {
+	const netid = ["rank91", "rank95", "tie-viewer"];
+	const search = async body => (await people({ ...body, filters: { netid, ...body.filters } })).map(p => p.netid).sort();
+	const viewer = await search({ filters: { name: ["Viewer Account"] } });
+	const lettered = await search({ filters: { initials: ["PR"] } });
+	assert.ok(viewer.length && lettered.length && !viewer.some(id => lettered.includes(id)));
+	assert.deepEqual(await search({ filters: { name: ["Viewer Account"], initials: ["PR"] } }), [...viewer, ...lettered].sort());
+	assert.deepEqual(await search({ filters: { name: ["Zzyzx"], initials: ["PR"] } }), lettered);
+	const both = { query: "Proximity", searchMode: "full_name" };
+	assert.deepEqual(await search({ ...both, filters: { initials: ["PR"] } }), lettered);
+	assert.deepEqual(await search({ ...both, filters: { initials: ["VA"] } }), []);
+	assert.deepEqual(await search({ ...both, exclude_filters: { initials: ["PR"] } }), (await search(both)).filter(id => !lettered.includes(id)));
+	assert.deepEqual(await search({ query: "PR", searchMode: "initials", exclude_filters: { name: ["Proximity"] } }), []);
+});
+
 test("first and last name lists search only that part of the name", async () => {
 	const netid = ["ben1", "ben2", "al1", "al2", "al3", "al4", "jl1", "jl2"];
 	const search = async (searchMode, body) => (await people({ searchMode, ...body, filters: { netid, ...body.filters } }))
