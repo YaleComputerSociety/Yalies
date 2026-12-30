@@ -7,6 +7,7 @@ import { API_URL } from "@/consts";
 import { FaRegMoon } from "react-icons/fa";
 import { ImSun } from "react-icons/im";
 import { useTheme } from "@/hooks/useTheme";
+import DirectoryComposer from "./DirectoryComposer";
 import DustRibbons from "./DustRibbons";
 import styles from "./splash.module.scss";
 
@@ -26,11 +27,11 @@ export function takeLoginSearch() {
 export default function Splash() {
 	const { theme, toggleTheme } = useTheme();
 	const [query, setQuery] = useState("");
-	function login() {
+	function login(text: string) {
 		// Keep the prompt out of CAS redirects and request URLs.
 		try {
-			if(query.trim()) sessionStorage.setItem(pendingKey, JSON.stringify({
-				text: query.trim(), expires: Date.now() + 10 * 60 * 1000,
+			if(text.trim()) sessionStorage.setItem(pendingKey, JSON.stringify({
+				text: text.trim(), expires: Date.now() + 10 * 60 * 1000,
 			}));
 			else sessionStorage.removeItem(pendingKey);
 		} catch { /* Login still works when storage is unavailable. */ }
@@ -39,31 +40,28 @@ export default function Splash() {
 	return (
 		<main data-welcome="" className={`${styles.welcome} ${logoFont.className}`}>
 			<DustRibbons dark={theme === "dark"} />
-			<button type="button" className={styles.theme} onClick={toggleTheme}
-				aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}>
-				{theme === "dark" ? <ImSun size={19} /> : <FaRegMoon size={19} />}
-			</button>
+			<header>
+				<a href="/" className={styles.brand}><img src="/logo.svg" width="30" height="30" alt="" />Yalies</a>
+				<nav aria-label="Yalies">
+					<a href="/about">About</a>
+					<a href="/api">API</a>
+					<button type="button" className={styles.theme} onClick={toggleTheme}
+						aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}>
+						{theme === "dark" ? <FaRegMoon size={15} /> : <ImSun size={16} />}
+					</button>
+					<button type="button" className={styles.login} onClick={() => login(query)}>Sign in</button>
+				</nav>
+			</header>
 			<div className={styles.faces} aria-hidden="true">
 				{["boy", "star-eyes", "dark-hair"].map(face => (
 					<img key={face} src={`/welcome/avatar-${face}.png`} width={140} height={140} alt="" />
 				))}
 			</div>
 			<section>
-				<h1>The ID engine<br />of <em>Yale</em></h1>
-				<form role="search" onSubmit={event => { event.preventDefault(); login(); }}>
-					<input type="search" aria-label="Search Yalies" placeholder="Search Yalies" maxLength={200}
-						autoComplete="off" value={query} onChange={event => setQuery(event.target.value)} />
-					<button aria-label="Search with Yale CAS">
-						<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-							<circle cx="10" cy="10" r="7" /><path d="m15.5 15.5 5 5" />
-						</svg>
-					</button>
-				</form>
-				<button className={styles.login} onClick={login}>Log in with CAS <span aria-hidden="true">→</span></button>
+				<h1>The Yale student<br />identity engine</h1>
+				<DirectoryComposer landing inNavbar={false} value={query} submitted={false}
+					change={setQuery} submit={login} busy={false} addAll={null}>{null}</DirectoryComposer>
 			</section>
-			<nav aria-label="About Yalies">
-				<a href="/about">About</a><a href="/api">API</a>
-			</nav>
 		</main>
 	);
 }

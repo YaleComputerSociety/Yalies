@@ -668,3 +668,13 @@ test("month names beside a name are part of it", () => {
 		assert.deepEqual([text, tags.find(tag => tag.field === "birth_date")?.value], [name, date], input);
 	}
 });
+
+test("private CourseTable filter composes with ordinary directory filters", () => {
+	for(const [input, field] of [["my CourseTable friends"], ["my friends in Berkeley", "college"],
+		["friends studying computer science", "major"], ["my friends graduating in 2029", "year"]]) {
+		const parsed = natural.naturalSearch(input);
+		assert.equal(parsed.text, "", input);
+		assert.ok(parsed.tags.some(t => t.field === "friends"), input);
+		if(field) assert.ok(parsed.tags.some(t => t.field === field), input);
+	}
+});

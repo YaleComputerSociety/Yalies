@@ -69,7 +69,7 @@ const labels = {
 	college: "college", major: "major", year: "class year", address_country: "home country",
 	address_state: "home state", city: "home city", city_state: "city, state", birth_date: "birthday", name: "name",
 	initials: "initials", netid: "NetID", upi: "UPI", email: "email", is_saved: "saved contacts",
-	has_yalemoji: "people with a YaleMoji", suggested: "people you might know",
+	has_yalemoji: "people with a YaleMoji", suggested: "people you might know", friends: "CourseTable friends",
 };
 
 function filterLabel({ field, value }: Annotation) {
@@ -96,7 +96,7 @@ function FilterIcon({ mark }: { mark: Annotation }) {
 	if(mark.field === "major") return <MajorIcon major={mark.value} />;
 	if(mark.field === "college") return <img alt="" src={COLLEGE_SHIELDS[COLLEGE_ABBREVIATIONS[mark.value]]} />;
 	const icon = { city: faHouse, city_state: faHouse, address_state: faHouse, address_country: faHouse, year: faGraduationCap,
-		birth_date: faCakeCandles, is_saved: faBookmark, suggested: faUsers,
+		birth_date: faCakeCandles, is_saved: faBookmark, suggested: faUsers, friends: faUsers,
 		netid: faIdCard, upi: faIdCard, email: faEnvelope }[mark.field];
 	return <FontAwesomeIcon icon={icon} />;
 }
@@ -170,7 +170,22 @@ function decorate(box: HTMLElement, text: string, marks: Phrase[]) {
 	if(editing) selection.setBaseAndExtent(...point(anchor), ...point(focus));
 }
 
-export default function DirectoryComposer({ inNavbar, value, submitted, change, submit, busy, addAll, children }: {
+function LandingExample({ text }: { text: string }) {
+	const parts: ReactNode[] = [];
+	let cursor = 0;
+	for(const mark of committedPhrases(text)) {
+		const start = mark.valueStart;
+		const end = mark.valueEnd > start ? mark.valueEnd : mark.end;
+		parts.push(text.slice(cursor, start), <span key={start} style={{ color: accent(mark) }}>
+			<FilterIcon mark={mark} /><span style={{ textDecoration: mark.excluded ? "line-through" : undefined }}>{text.slice(start, end)}</span>
+		</span>);
+		cursor = end;
+	}
+	return <>{parts}{text.slice(cursor)}</>;
+}
+
+export default function DirectoryComposer({ landing = false, inNavbar, value, submitted, change, submit, busy, addAll, children }: {
+	landing?: boolean;
 	inNavbar: boolean;
 	value: string;
 	submitted: boolean;
@@ -198,10 +213,11 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 	const [expanded, setExpanded] = useState(false);
 	const composing = useRef(false);
 	// Empty until the profile loads, so a general example never flashes first.
-	const [examples, setExamples] = useState<string[]>([]);
+	const [examples, setExamples] = useState<string[]>(landing ? generalExamples : []);
 	const [index, setIndex] = useState(0);
 	const example = examples[index % examples.length];
 	useEffect(() => {
+		if(landing) return;
 		let current = true;
 		void getProfile().then(profile => {
 			if(!current || !input.current) return;
@@ -211,7 +227,7 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 			setExamples(personal.length ? personal : generalExamples);
 		});
 		return () => { current = false; };
-	}, []);
+	}, [landing]);
 	const [shortcutKey, setShortcutKey] = useState("");
 	useEffect(() => setShortcutKey(/Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘" : "Ctrl"), []);
 	// Start ready to type. Phones hide the navbar box, so their keyboard stays closed.
@@ -325,18 +341,19 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 		previousFlip.current = action === "invert" ? { before: value, after: next.trimEnd(), index } : null;
 		setActive(null);
 		setSettled(next.trimEnd());
-		submit(next.trimEnd());
+		if(landing) change(next.trimEnd());
+		else submit(next.trimEnd());
 		// A new search releases the box. An emptied or invalid one is ready to edit.
 		if(!next.trim() || naturalSearch(next).issue) input.current?.focus();
 		else input.current?.blur();
 	}
 	const changed = active && draft !== value.slice(active.from, active.to);
 	const sections = useMemo(() => outlineSections(marks), [marks]);
-	return <div className={`${styles.composer} ${inNavbar ? styles.in_navbar : ""}`}
+	return <div className={`${styles.composer} ${landing ? styles.landing : ""} ${inNavbar ? styles.in_navbar : ""}`}
 		role="search" aria-busy={busy}>
 		<div className={styles.line}>
 			<div className={styles.body}>
-				{!value && example && <span aria-hidden="true" key={example} className={styles.hint}>{example}</span>}
+				{!value && example && <span aria-hidden="true" key={example} className={styles.hint}>{landing ? <LandingExample text={example} /> : example}</span>}
 				<div className={styles.editor} ref={input}
 					role="searchbox" aria-label="Search Yalies"
 					aria-keyshortcuts="Control+K Meta+K" contentEditable="plaintext-only" spellCheck={false}
@@ -387,7 +404,7 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 							<button onClick={() => setDraft(value.slice(active.from, active.to))}>Cancel</button>
 							<button disabled={!draft.trim()} onClick={() => adjust("save")}>Save</button>
 						</> : <>
-							{active.field !== "suggested" && <button onClick={() => adjust("invert")}>Invert</button>}
+							{active.field !== "suggested" && active.field !== "friends" && <button onClick={() => adjust("invert")}>Invert</button>}
 							<button onClick={() => adjust("remove")}>Remove</button>
 						</>}
 					</div>
@@ -396,15 +413,19 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 			{inNavbar && !value && shortcutKey && <span className={styles.shortcut} aria-hidden="true">
 				<kbd>{shortcutKey}</kbd><kbd>K</kbd>
 			</span>}
-			{!inNavbar && !value && <span className={styles.tool} data-search-hint="" aria-hidden="true"
+			{!landing && !inNavbar && !value && <span className={styles.tool} data-search-hint="" aria-hidden="true"
 				onClick={() => input.current?.focus()}>
 				<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
 			</span>}
 			{value && <button type="button" className={styles.tool} aria-label="Clear search" onClick={() => {
-				submit("");
+				if(landing) change("");
+				else submit("");
 				input.current?.focus();
 			}}>
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>
+			</button>}
+			{landing && <button type="button" className={`${styles.tool} ${styles.launch}`} aria-label="Search with Yale CAS" onClick={apply}>
+				<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" /></svg>
 			</button>}
 			{!inNavbar && (addAll || children) && <button type="button" className={styles.tool} aria-label="Directory options"
 				aria-expanded={expanded} aria-controls={drawerId} onClick={() => setExpanded(!expanded)}>

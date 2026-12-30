@@ -1,3 +1,4 @@
+import { mountTether } from "./tether/index.js";
 import { limitConcurrentRequests, positiveIntegerEnv } from "./loadControl.js";
 import express, { Express } from "express";
 import compression from "compression";
@@ -41,6 +42,22 @@ export default class WebServer {
 	initializeExpress = () => {
 		this.#app = express();
 		this.#app.set("trust proxy", 1);
+		const sessions = [session({
+			secret: process.env.SESSION_SECRET,
+			resave: false,
+			saveUninitialized: false,
+			cookie: {
+				httpOnly: true,
+
+				secure: process.env.NODE_ENV !== "development",
+
+				sameSite: process.env.NODE_ENV !== "development" ? "none" : false,
+
+				maxAge: 34560000 * 1000,
+			},
+			store: this.createSessionStore(),
+		}), passport.initialize(), passport.session()];
+		mountTether(this.#app, this.#db.getSql(), sessions);
 		if (process.env.ADMIN_SERVICE_URL) this.#app.use(createAdminProxy(process.env.ADMIN_SERVICE_URL));
 		this.#app.use(compression());
 		const legacyCors = cors({ credentials: true, origin: true, exposedHeaders: ["X-Yalies-Hidden-Birthdays"] });
@@ -64,23 +81,7 @@ export default class WebServer {
 			next();
 		});
 
-		this.#app.use(session({
-			secret: process.env.SESSION_SECRET,
-			resave: false,
-			saveUninitialized: false,
-			cookie: { 
-				httpOnly: true,
-
-				secure: process.env.NODE_ENV !== "development",
-
-				sameSite: process.env.NODE_ENV !== "development" ? "none" : false,
-
-				maxAge: 34560000 * 1000,
-			},
-			store: this.createSessionStore(),
-		}));
-		this.#app.use(passport.initialize());
-		this.#app.use(passport.session());
+		this.#app.use(...sessions);
 	};
 
 	createSessionStore = () => {

@@ -8,77 +8,76 @@
 	color: var(--color-text);
 	transition: background-color .2s, color .2s;
 	:global([data-theme="dark"]) & { background: #101216; color: #fafbfe; }
-	.theme {
-		position: absolute;
-		top: max(16px, env(safe-area-inset-top));
-		right: 4vw;
-		border: 1px solid var(--color-border);
-		background: var(--color-surface);
-	}
 	overflow: hidden;
 	text-align: center;
 
+	header, nav, header a, header button {
+		display: flex;
+		align-items: center;
+	}
+	header {
+		position: absolute;
+		top: max(6px, env(safe-area-inset-top));
+		width: 100%;
+		max-width: 1440px;
+		min-height: 54px;
+		padding: 0 16px;
+		justify-content: space-between;
+		box-sizing: border-box;
+		font-size: 14px;
+		font-weight: 500;
+		a { text-decoration: none; }
+		button {
+			border: 0;
+			color: inherit;
+			background: transparent;
+			font: inherit;
+			cursor: pointer;
+			justify-content: center;
+		}
+	}
+	.brand {
+		color: var(--color-primary);
+		gap: 7px;
+		font-size: 22px;
+		font-weight: 700;
+	}
+	nav {
+		gap: clamp(8px, 1.6vw, 22px);
+		a { min-height: 40px; }
+		a:hover { text-decoration: underline; }
+	}
+	.theme {
+		width: 36px;
+		height: 36px;
+		border-radius: 50%;
+		&:hover { background: var(--color-primary-subdued); }
+	}
+	.login {
+		padding: 10px 18px;
+		border-radius: 11px;
+		background: var(--color-primary);
+		color: var(--color-surface);
+		&:hover { background: var(--color-primary-hover); }
+	}
 	section {
-		width: min(620px, 82vw);
+		width: min(640px, 80vw);
 		transform: translateY(-5vh);
 	}
 	h1 {
-		font-size: clamp(36px, min(7.7vw, 10svh), 96px);
-		line-height: 1.02;
-		font-weight: 550;
+		font-size: clamp(34px, min(6.6vw, 10svh), 78px);
+		line-height: 1.08;
+		font-weight: 560;
 		letter-spacing: -.055em;
+		margin-bottom: clamp(26px, 5vh, 42px);
 	}
-	em {
-		font-family: Georgia, serif;
-		font-size: 1.12em;
-		font-weight: normal;
-	}
-	form {
-		display: flex;
-		align-items: center;
-		margin: clamp(22px, 5vh, 48px) auto 0;
-		background: var(--color-surface);
-		border: 1.5px solid #7a8493;
-		border-radius: 80px;
-		padding: 5px 8px 5px clamp(19px, 3vw, 30px);
-		box-shadow: 0 8px 32px #0002;
-		&:focus-within { border-color: #8bc6ff; box-shadow: 0 0 0 4px #408cee26; }
-	}
-	input {
-		flex: 1;
-		min-width: 0;
-		background: transparent;
-		color: inherit;
-		border: none;
-		font: inherit;
-		font-size: clamp(16px, 2vw, 20px);
-		outline: none;
-		color-scheme: inherit;
-		&::placeholder { color: var(--color-text-secondary); }
-	}
-	button {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		min-height: 44px;
-		min-width: 44px;
-		border: none;
-		border-radius: 99px;
-		cursor: pointer;
-		background: transparent;
-		color: var(--color-text);
-		font: inherit;
-		&:hover { background: var(--color-primary-subdued); color: var(--color-primary); }
-	}
-	.login { padding: 0 15px; margin-top: 10px; gap: 10px; font-size: 15px; }
-	nav {
-		position: absolute;
-		left: 4vw;
-		bottom: max(24px, env(safe-area-inset-bottom));
-		display: flex;
-		gap: 20px;
-		a { color: var(--color-text-secondary); text-decoration: none; font-size: 14px; }
-		a:hover { text-decoration: underline; }
+}
+@media (max-width: 480px) {
+	.welcome {
+		header { padding: 0 10px; font-size: 13px; }
+		.brand { font-size: 19px; gap: 4px; }
+		.login { padding: 10px 12px; }
+		.theme { width: 30px; }
 	}
 }
 .ribbons, .faces {
@@ -101,12 +100,10 @@
 }
 @media (max-aspect-ratio: 1/1) {
 	.welcome section { width: 88vw; transform: translateY(-3vh); }
-	.welcome h1 { font-size: 10.8vw; }
+	.welcome h1 { font-size: 9.4vw; }
 	.faces { height: 81%; top: 19%; }
 	.faces img { width: 16vw; }
 	.faces img:first-child { left: 60%; top: 94%; }
 	.faces img:nth-child(2) { left: 76%; top: 81%; }
 	.faces img:last-child { left: 91%; top: 67%; }
-	.welcome nav { left: 5vw; gap: 12px; }
-	.welcome nav a { font-size: 12px; }
 }

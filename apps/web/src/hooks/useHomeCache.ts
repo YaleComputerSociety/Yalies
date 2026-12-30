@@ -35,3 +35,15 @@ export function setHomeCache(data: Omit<HomeCache, "timestamp">) {
 export function invalidateHomeCache() {
 	cached = null;
 }
+
+// One client-side navigation only. Keep private filter intent out of URLs and storage.
+let friendsRequested = false;
+export function requestFriendsSearch() {
+	invalidateHomeCache();
+	friendsRequested = true;
+}
+export function takeFriendsSearch() {
+	const requested = friendsRequested;
+	friendsRequested = false;
+	return requested;
+}

@@ -36,25 +36,40 @@ export default function DustRibbons({ dark }: { dark: boolean }) {
 			size: .65 + Math.random() * .64,
 		}));
 
+		// Use the same lane coordinates for the opaque core and its dusty edges.
+		function point(index: number, t: number, lane: number) {
+			const path = paths[index];
+			let x = curve(path, t, 0) + lane * (index ? .57 : .4);
+			let y = curve(path, t, 1) + lane * .84;
+			if(height > width) {
+				if(index) y = 700 - (700 - y) * .81;
+				else { x *= 1.15; y *= .65; }
+			}
+			return [x * width / 1000, y * height / 700] as const;
+		}
+
 		function paint(target: CanvasRenderingContext2D, moving: boolean) {
-			const portrait = height > width;
 			target.clearRect(0, 0, width, height);
-			target.fillStyle = dark ? "#356598" : "#103f72";
+			if(!moving) {
+				target.globalAlpha = 1;
+				target.fillStyle = dark ? "#102e53" : "#00356b";
+				for(let band = 0; band < paths.length; band++) {
+					target.beginPath();
+					for(let i = 0; i <= 100; i++) target.lineTo(...point(band, i / 100, -59));
+					for(let i = 100; i >= 0; i--) target.lineTo(...point(band, i / 100, 59));
+					target.closePath();
+					target.fill();
+				}
+			}
+			target.fillStyle = dark ? "#356598" : "#285580";
 			target.globalAlpha = moving ? .88 : .66;
 			const count = Math.round(grains.length * Math.min(1, width * height / 1050000));
 			const split = Math.floor(count * .16);
 			const end = moving ? split : count;
 			for(let i = moving ? 0 : split; i < end; i++) {
 				const grain = grains[i];
-				const path = paths[grain.path];
 				const t = (grain.phase + grain.speed * time) % 1;
-				let x = curve(path, t, 0) + grain.lane * (grain.path ? .57 : .4);
-				let y = curve(path, t, 1) + grain.lane * .84;
-				if(portrait) {
-					if(grain.path) y = 700 - (700 - y) * .81;
-					else { x *= 1.15; y *= .65; }
-				}
-				target.fillRect(x * width / 1000, y * height / 700, grain.size, grain.size);
+				target.fillRect(...point(grain.path, t, grain.lane), grain.size, grain.size);
 			}
 		}
 
