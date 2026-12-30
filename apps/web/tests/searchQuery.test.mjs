@@ -141,7 +141,7 @@ test("abbreviations resolve by context, with or without the type spelled out", (
 		["holland mi", "holland mi hometown", "city_state", "Holland, MI"],
 		["grand rapids Michigan", "grand rapids Michigan hometown", "city_state", "Grand Rapids, MI"],
 		["New York, NY", "New York, NY hometown", "city_state", "New York, NY"],
-		["CS", "CS major", "major", "Computer Science"],
+		["CS", "CS initials", "initials", "CS"],
 		["CS Majors in BK", "CS Majors in BK", "college", "Berkeley College"],
 	]) {
 		for(const text of [prompt, accepted]) {
@@ -193,7 +193,7 @@ test("editing a filter preserves the remaining constraints", () => {
 	}
 });
 
-test("names and initials support alternatives but never mix", () => {
+test("names and initials support alternatives, alone or mixed", () => {
 	for(const [prompt, field, values] of [
 		["Alex Chen or Sam Lee", "name", ["Alex Chen", "Sam Lee"]],
 		["Alex, Sam", "name", ["Alex", "Sam"]],
@@ -208,9 +208,26 @@ test("names and initials support alternatives but never mix", () => {
 		assert.deepEqual(Array.from(addTags({}, parsed.tags)[field]), values, prompt);
 		assert.deepEqual(naturalSearch(parsed.history).tags, parsed.tags, prompt);
 	}
-	for(const phrase of ["Alex or TD initials", "T.D. and Sam", "YF Alex", "yav name and JD initials"]) {
-		assert.ok(naturalSearch(phrase).issue, phrase);
+	for(const [prompt, name, initials] of [
+		["Alex or TD initials", ["Alex"], ["TD"]], ["T.D. and Sam", ["Sam"], ["T.D"]], ["Alex, YF", ["Alex"], ["YF"]], ["ana JD", ["ana"], ["JD"]],
+		["yav name and JD initials", ["yav"], ["JD"]], ["jd initials or ana", ["ana"], ["jd"]], ["Ana or JD or Bob Lee", ["Ana", "Bob Lee"], ["JD"]],
+	]) {
+		const parsed = naturalSearch(prompt);
+		assert.deepEqual([parsed.issue, parsed.text, parsed.mode], [null, "", "full_name"], prompt);
+		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, parsed.tags))), { name, initials }, prompt);
 	}
+	// Without "or", initials that fit the name describe the same person.
+	for(const [prompt, text, mode] of [
+		["ana with the initials AR", "ana", "full_name"], ["AR initials named ana", "ana", "full_name"], ["last name Chen initials AC", "Chen", "last_name"],
+	]) {
+		const parsed = naturalSearch(prompt);
+		assert.deepEqual([parsed.text, parsed.mode, parsed.tags.length, parsed.tags[0].field], [text, mode, 1, "initials"], prompt);
+	}
+	for(const [prompt, text] of [["TJ Smith", "TJ Smith"], ["J.D. Vance", "J.D. Vance"], ["ana not AR initials", "ana"]]) {
+		const parsed = naturalSearch(prompt);
+		assert.deepEqual([parsed.text, parsed.mode], [text, "full_name"], prompt);
+	}
+	assert.ok(naturalSearch("ana, bob, cal, dan, eve, fay, gus, hal, ida, jon, kim").issue);
 });
 
 test("a college separates name phrases without splitting full names", () => {
@@ -571,18 +588,83 @@ test("example searches use only what is known about the viewer", () => {
 	const person = { first_name: "Alex", last_name: "Rivera", college: "Berkeley College", year: 2029, major: "Computer Science",
 		address: "Dallas, TX", address_state: "TX", address_country: "United States", birth_month: 1, birth_day: 2 };
 	const examples = Array.from(searchExamples(person, Infinity, now));
-	for(const expected of ["People with the last name Rivera", "People with the initials AR", "Sophomores in Berkeley", "People from Dallas, TX", "People not in Franklin", "People with a Yalemoji",
-		"People majoring in Computer Science with a birthday in January", "Birthdays between Dec 30 and Jan 5"]) assert.ok(examples.includes(expected), expected);
+	for(const expected of ["Alex Rivera", "AR '29", "AR initials", "People named Alex", "Berkeley sophomores", "Sophomores from Dallas", "People from Dallas", "People from Dallas, TX",
+		"Comp Sci majors in BK", "Comp Sci majors not in BK", "People majoring in Comp Sci with a birthday in January", "Birthdays between Dec 30 and Jan 5",
+		"People not in Franklin", "People with a Yalemoji"]) assert.ok(examples.includes(expected), expected);
+	assert.ok(!examples.some(text => /(?:first|last) name/.test(text)));
+	// Every kind of search, including a hometown, comes up within the first round.
+	for(let i = 0; i < 20; i++) {
+		const round = Array.from(searchExamples(person, Infinity, now)).slice(0, 6);
+		assert.ok(round.some(text => /from (?:Dallas|Texas)/.test(text)) && round.some(text => /^(?:Alex|AR|People named)/.test(text)), round.join(" | "));
+	}
 	assert.ok(Array.from(searchExamples(person, 30, now)).every(text => text.length <= 30));
 	assert.ok(Array.from(searchExamples({ ...person, address: "London", address_state: null, address_country: "United Kingdom" }, Infinity, now))
 		.includes("People from the United Kingdom"));
+	assert.ok(!Array.from(searchExamples({ ...person, address: "Mumbai, India", address_state: null, address_country: "India" }, Infinity, now)).some(text => /Mumbai/.test(text)));
 	// Missing facts leave no gaps, and an unusual name is never misread.
 	assert.deepEqual(Array.from(searchExamples({}, Infinity, now)), []);
 	for(const last_name of ["Berkeley", "Texas", "May", "De La Cruz", "Major", "O’Neil"]) {
 		for(const text of searchExamples({ first_name: "Li", last_name }, Infinity, now)) {
 			if(/Franklin|Yalemoji/.test(text)) continue;
 			const { text: name, tags } = naturalSearch(text, now);
-			assert.ok(["Li", last_name, "L" + last_name[0]].includes(name) && !tags.length, text);
+			assert.ok(["Li", "Li " + last_name, "L" + last_name[0]].includes(name) && !tags.length, text);
 		}
+	}
+});
+
+test("spelled-out colleges, their codes and majors apply without a cue, except beside a name", () => {
+	const now = new Date(2026, 11, 29);
+	const [BK, JE, TD, MY] = ["Berkeley College", "Jonathan Edwards College", "Timothy Dwight College", "Pauli Murray College"];
+	for(const [input, name, expected] of [
+		["first-years berkeley", "", { year: ["2030"], college: [BK] }], ["first-years berkley", "", { year: ["2030"], college: [BK] }],
+		["frosh", "", { year: ["2030"] }], ["Frosh in berkeley", "", { year: ["2030"], college: [BK] }], ["cs frosh", "", { major: ["Computer Science"], year: ["2030"] }],
+		["seniors je", "", { year: ["2027"], college: [JE] }], ["cs majors td", "", { major: ["Computer Science"], college: [TD] }],
+		["ana berkeley", "ana", { college: [BK] }], ["ana td", "ana", { college: [TD] }], ["29 berkeley", "", { year: ["2029"], college: [BK] }],
+		["seniors murray", "", { year: ["2027"], college: [MY] }], ["alex murray", "alex murray", {}], ["murray lee", "murray lee", {}],
+		["find murray", "murray", {}], ["jordan franklin", "jordan franklin", {}], ["named hopper", "hopper", {}],
+		["franklin studying history", "franklin", { major: ["History"] }], ["juniors hooper", "hooper", { year: ["2028"] }],
+		["cs and econ in berkeley", "", { major: ["Computer Science", "Economics"], college: [BK] }],
+		["econ and cs", "", { major: ["Economics", "Computer Science"] }], ["cs berkeley", "", { major: ["Computer Science"], college: [BK] }],
+		["people cs", "", { major: ["Computer Science"] }], ["history berkeley", "", { major: ["History"], college: [BK] }],
+		["econ bk 29", "", { major: ["Economics"], college: [BK], year: ["2029"] }], ["art lee", "art lee", {}], ["named cs", "cs", {}],
+	]) {
+		const result = naturalSearch(input, now);
+		assert.equal(result.text, name, input);
+		assert.notEqual(result.mode, "initials", input);
+		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), expandMajors(expected), input);
+	}
+});
+
+test("short lookups and an explicit cue search initials", () => {
+	for(const [input, initials, tags] of [
+		["cs", "cs", []], ["CS", "CS", []], ["cs 29", "cs", ["2029"]], ["cs '29", "cs", ["2029"]], ["cs bk 29", "cs", ["Berkeley College", "2029"]],
+		["cs bk ’29", "cs", ["Berkeley College", "2029"]], ["jd bk 29", "jd", ["Berkeley College", "2029"]],
+		["bf", "bf", []], ["BF", "BF", []], ["bf 29", "bf", ["2029"]], ["BF '29", "BF", ["2029"]], ["bf 2029", "bf", ["2029"]],
+		["bk", "bk", []], ["yf", "yf", []], ["li 29", "li", ["2029"]], ["je initials", "je", []], ["my initials", "my", []], ["initials my", "my", []], ["my initials in berkeley", "my", ["Berkeley College"]],
+	]) {
+		const result = naturalSearch(input);
+		assert.equal(result.mode, "initials", input);
+		assert.equal(result.text, initials, input);
+		assert.deepEqual(Array.from(result.tags, tag => tag.value), tags, input);
+	}
+	assert.equal(naturalSearch("people with my initials").text, "");
+	// JE and TD go by those letters, "li" alone is a last name, and a cue always decides.
+	for(const [input, name, college] of [["je 29", "", "Jonathan Edwards College"], ["td", "", "Timothy Dwight College"], ["li", "li"], ["bf name", "bf"],
+		["bf college", "", "Benjamin Franklin College"], ["seniors bf", "", "Benjamin Franklin College"], ["in bf", "", "Benjamin Franklin College"]]) {
+		const result = naturalSearch(input);
+		assert.deepEqual([result.mode, result.text, result.tags.find(tag => tag.field === "college")?.value], ["full_name", name, college], input);
+	}
+	// "JE '29" would find the college, so it is never suggested as someone's initials.
+	assert.ok(!Array.from(searchExamples({ first_name: "Jo", last_name: "Em", year: 2029 })).includes("JE '29"));
+});
+
+test("month names beside a name are part of it", () => {
+	for(const [input, name, date] of [
+		["april lee", "april lee"], ["April Lee 29", "April Lee"], ["theresa may", "theresa may"], ["june kim in berkeley", "june kim"],
+		["april", "", "4"], ["april or june", "", "4"], ["april 5", "", "4-5"], ["april berkeley", "", "4"], ["cs april", "", "4"],
+		["people born in april", "", "4"], ["ana april birthdays", "ana", "4"],
+	]) {
+		const { text, tags } = naturalSearch(input);
+		assert.deepEqual([text, tags.find(tag => tag.field === "birth_date")?.value], [name, date], input);
 	}
 });

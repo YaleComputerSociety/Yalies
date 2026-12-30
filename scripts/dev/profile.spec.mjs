@@ -399,6 +399,10 @@ test("Composer decorates original text and card filters keep the clicked person 
   await input.blur();
   await expect(input.locator("[data-excluded]")).toHaveText("not in Franklin");
   await expect(input.locator("[data-excluded] [data-term]")).toHaveText("Franklin");
+  await input.fill("People with a Yalemoji");
+  await input.blur();
+  const color = locator => locator.evaluate(element => getComputedStyle(element).color);
+  expect(await color(input.locator("[data-term]"))).toBe(await color(page.locator("[data-filter-icon]")));
   await input.fill("Alex.Lee@yale.edu");
   await input.press("Enter");
   await expect.poll(() => last).toMatchObject({ query: null, filters: { email: ["alex.lee@yale.edu"] } });
@@ -418,7 +422,7 @@ test("Composer decorates original text and card filters keep the clicked person 
   await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Alex Lee", "Sam Lee"]);
 });
 
-test("composer waits for Enter, explains hometowns, and prevents mixed name modes", async ({ page }) => {
+test("composer waits for Enter, explains hometowns, and combines names with initials", async ({ page }) => {
   let last;
   await intercept(page, { ...profileResponses, [API.filters]: { school: ["Yale College"] } }, (route, path) => {
     if (path === API.peopleListMatches) return route.fulfill({ json: { netids: [], count: 0 } });
@@ -469,7 +473,13 @@ test("composer waits for Enter, explains hometowns, and prevents mixed name mode
   await expect(popup).toContainText("Grand Rapids, MI");
   await popup.getByText("Invert").click();
   await expect.poll(() => last?.exclude_filters).toMatchObject({ city_state: ["Grand Rapids, MI"] });
-  await input.fill("Alex or YF initials ");
+  await input.fill("Alex or YF initials");
+  await input.press("Enter");
+  await expect.poll(() => last?.filters).toMatchObject({ name: ["Alex"], initials: ["YF"] });
+  await input.fill("Alex with the initials AC");
+  await input.press("Enter");
+  await expect.poll(() => last).toMatchObject({ query: "Alex", searchMode: "full_name", filters: { initials: ["AC"] } });
+  await input.fill("ana, bob, cal, dan, eve, fay, gus, hal, ida, jon, kim");
   const issue = page.getByRole("search").locator("p[role=status]");
   await expect(issue).toHaveCount(0);
   const before = last;
@@ -566,7 +576,7 @@ test("the search sits in the desktop navbar and folds its options on phones @saf
     await expect(composer.getByRole("button", { name: /^(Try|Clear)/ })).toHaveCount(0);
     // Examples come from the viewer's own profile. Reduced motion holds one still.
     const example = await input.locator("xpath=preceding-sibling::span").textContent();
-    expect(example).toMatch(/Alex|Lee|AL|History|Franklin|Yalemoji/);
+    expect(example).toMatch(/Alex|AL|History|Franklin|Yalemoji/);
     await input.focus();
     await page.keyboard.press("Tab");
     await expect(input).toHaveText(example);

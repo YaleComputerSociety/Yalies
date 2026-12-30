@@ -34,6 +34,11 @@ const places: [string, SearchTag][] = [
 const placeTag = (value: string): SearchTag => ({ field: value.includes(", ") ? "city_state" : "city", value });
 // Common interests that aren't majors. They're left out instead of becoming a name.
 const notMajor = /^(?:business|pre-?(?:med|law)s?)$/;
+// These name a college or major wherever they appear. No one in the directory has one as a name.
+const surelyCollege = /^(?:berkeley|branford|stiles|hopper|pierson|silliman|saybrook|trumbull|bf|bk|br|dc|es|gh|je|mc|pc|sm|sy|tc|td)$/;
+const surelyMajor = /^(?:cs|ee|cpsc|compsci|econ|maths?|physics|chem|chemistry|bio|biology|psych|psychology|neuro|anthro|cogsci|polisci|eecs|bme|mcdb|eeb|mbb|wgss|hshm|epe|erm|sds|amth|evst)$/;
+// People do have these names, so a name beside one makes it a name too.
+const mayBeName = /^(?:franklin|murray|morse|davenport|art|german|french|english)$/;
 // Conversational padding, unless it opens the search: "like" there may be Luke.
 const padding = /^(?:kinda|kind-of|sorta|like|really|actually|very|super|just|even|basically|maybe|probably|mostly|also|into)$/;
 // "show me ana" and "who is ana" still open with the name.
@@ -349,7 +354,7 @@ export function naturalSearch(input: string, now = new Date()) {
 	const names: number[] = [];
 	const senior = now.getFullYear() + Number(now.getMonth() >= 5);
 	const classes = new Map([["senior", senior], ["junior", senior + 1], ["sophomore", senior + 2],
-		["freshman", senior + 3], ["freshmen", senior + 3], ["first year", senior + 3], ["first-year", senior + 3]]);
+		["freshman", senior + 3], ["freshmen", senior + 3], ["frosh", senior + 3], ["first year", senior + 3], ["first-year", senior + 3]]);
 	const hasDateCue = tokens.some(t => dateCue.test(t.lower));
 	const initialGroups = new Map<number, number>();
 	const initialsLength = (index: number) => {
@@ -379,6 +384,24 @@ export function naturalSearch(input: string, now = new Date()) {
 		}
 	}
 	if(tokens.length === 1 && Object.hasOwn(US_STATES, at(0).toUpperCase()) && !colleges.has(at(0))) initialGroups.set(0, 1);
+	// Two letters alone, with a year, or with a college code look someone up by initials:
+	// "bf", "bf 29", "cs bk '29". JE and TD are those colleges' everyday names, so they need "initials".
+	const [lead, ...rest] = tokens;
+	const isYear = (word: string) => /^(?:'?\d{2}|20\d{2})$/.test(word);
+	const isCode = (word: string) => word.length === 2 && surelyCollege.test(word);
+	const years = rest.filter(t => isYear(t.lower)).length;
+	const codes = rest.filter(t => isCode(t.lower)).length;
+	if(lead && pair.test(lead.raw) && !/^(?:je|td|in|at|of|or|no)$/.test(lead.lower) && years <= 1 && codes <= 1 && years + codes === rest.length) {
+		const major = /^(?:cs|ee)$/.test(lead.lower);
+		const college = colleges.has(lead.lower);
+		// Without a year, "li" and "li bk" are more likely someone named Li.
+		const unnamed = /^[^aeiou][^aeiouy]$/.test(lead.lower) && lead.lower !== "ng";
+		if(years || major || (codes ? unnamed && !college : unnamed || college)) initialGroups.set(0, 1);
+	}
+	// "my initials" would otherwise lose "my" as an everyday word.
+	const lookup = Number(negative.test(at(0)));
+	if(pair.test(at(lookup)) && initialsCue.test(at(lookup + 1))) initialGroups.set(lookup, 1);
+	else if(tokens.length === lookup + 2 && initialsCue.test(at(lookup)) && pair.test(at(lookup + 1))) initialGroups.set(lookup + 1, 1);
 	const first = tokens.some((t, i) => t.lower === "first" && /^names?$/.test(at(i + 1)));
 	const last = tokens.some((t, i) => t.lower === "last" && /^names?$/.test(at(i + 1)));
 	let mode: NameMode = first === last ? "full_name" : first ? "first_name" : "last_name";
@@ -390,8 +413,32 @@ export function naturalSearch(input: string, now = new Date()) {
 	const startsName = (index: number) => {
 		if(tokens[index].raw[0] !== tokens[index].lower[0] || at(index - 1) === "is") return true;
 		if(names.at(-1) === index - 1 || joiner.test(at(index - 1)) && names.at(-1) === index - 2) return true;
+		// "JD initials or ana"
+		if(joiner.test(at(index - 1)) && marks.at(-1)?.field === "initials"
+			&& marks.at(-1)!.end === tokens[index - (initialsCue.test(at(index - 2)) ? 3 : 2)]?.end) return true;
 		const earlier = tokens.slice(0, index).filter(t => !command.test(t.lower));
 		return earlier.length < 2 && !earlier.some(t => group.test(t.lower) || ignored.test(t.lower));
+	};
+	// Whether the words beside a possible college or major leave no name for it to belong to.
+	const recognized = (index: number, step: number) => {
+		const word = at(joiner.test(at(index)) ? index + step : index);
+		return !word || filler.test(word) || negative.test(word) || ignored.test(word) || classes.has(word.replace(/s$/, "")) || /^'?\d/.test(word)
+			|| months.has(word) || dateCue.test(word) || majorSuffix.test(word) || colleges.has(word) || !!exactMajor(word);
+	};
+	const standsAlone = (index: number, size: number) => {
+		const word = at(index);
+		if(word === "phil" || /^(?:who|that)$/.test(at(index - 1))) return false;
+		// "find murray" and "franklin studying history" describe a person.
+		if(mayBeName.test(word) && (index > 0 ? tokens.slice(0, index).every(t => command.test(t.lower))
+			: /^(?:in|from|at|with|who|is|studying|studies|majoring|born)$/.test(at(1)))) return false;
+		if(names.at(-1) === index - 1 || joiner.test(at(index - 1)) && names.at(-1) === index - 2) return false;
+		return (marks.at(-1)?.end === tokens[index - 1]?.end || recognized(index - 1, -1)) && recognized(index + size, 1);
+	};
+	// "TJ Smith" and "J.D. Vance" are names, not initials and a last name.
+	const leadsName = (index: number) => {
+		const next = tokens[index + 1];
+		return !!next && !comma(index + 1) && next.lower.length > 2 && localityWord.test(next.raw) && !initialsCue.test(at(index - 1))
+			&& !initialsCue.test(next.lower) && !joiner.test(next.lower) && !recognized(index + 1, 1) && !states.has(next.lower);
 	};
 	const history = tokens.map((t, i) => {
 		const between = input.slice(t.end, tokens[i + 1]?.start);
@@ -410,7 +457,7 @@ export function naturalSearch(input: string, now = new Date()) {
 			history[i++] = "";
 			continue;
 		}
-		if(initialGroups.has(i)) {
+		if(initialGroups.has(i) && !(dotted.test(tokens[i].raw) && leadsName(i))) {
 			const length = initialGroups.get(i)!;
 			lastExcluded = excludes("initials");
 			if(lastExcluded) {
@@ -501,12 +548,22 @@ export function naturalSearch(input: string, now = new Date()) {
 			const context = standalone || ["hometown", "country", "state"].includes(qualifier) || negate || ["in", "at", "from", "or", "and", "college", "outside"].includes(before);
 			const collegeContext = context || (i > 0 && !!after && colleges.has(phrase) && phrase.length > 2) || after === "college" || after === "students" || classes.has(after.replace(/s$/, "")) || !!exactMajor(after);
 			const majorContext = studies(i) || majorSuffix.test(after) || listsMajors(i + size);
-			const college = resolve(colleges, phrase, collegeContext);
 			const exact = exactMajor(raw);
+			const alone = size === 1 && standsAlone(i, size);
+			// Without a cue, fix one letter of the colleges that no last name resembles. "Hooper" isn't Hopper.
+			const near = alone && !exact && i > 0 && !tokens.slice(0, i).every(t => command.test(t.lower))
+				&& ["berkeley", "silliman", "saybrook", "trumbull"].some(name => distance(phrase, name, 1) <= 1);
+			const college = resolve(colleges, phrase, collegeContext || near);
+			const certainCollege = surelyCollege.test(phrase) || alone && phrase.length > 2;
+			const certainMajor = surelyMajor.test(phrase) || alone;
 			// "cs and math" is both subjects, "cs & math" the joint major.
 			const major = exact && /\sand\s/i.test(raw) && isJointMajor(exact) ? undefined : exact;
 			const classYear = classes.get(phrase.replace(/s$/, ""));
-			const month = months.get(phrase);
+			// "April Lee" and "Theresa May" are people. "April birthdays" and "in April" are dates.
+			const personal = /^(?:april|may|june|august|jan|jun)$/.test(phrase) && !hasDateCue && !context
+				&& (i > 0 && names.at(-1) === i - 1
+					|| !comma(i + size) && !recognized(i + size, 1) && !states.has(after) && !parseLocation(after).address_country);
+			const month = personal ? undefined : months.get(phrase);
 			const day = /^(\d{1,2})(?:st|nd|rd|th)?$/.exec(after);
 			const numericDate = /^(\d{1,2})\/(\d{1,2})$/.exec(phrase);
 			const city = size > 1 && !states.has(phrase) && !college && !major && !classYear && !parseLocation(raw).address_country
@@ -536,15 +593,15 @@ export function naturalSearch(input: string, now = new Date()) {
 				const date = new Date(now);
 				date.setDate(date.getDate() + (phrase === "tomorrow" ? 1 : phrase === "yesterday" ? -1 : 0));
 				tag = { field: "birth_date", value: birthday(date.getMonth() + 1, phrase === "this month" ? undefined : date.getDate()) };
-			} else if(/^(?:20\d{2}|'\d{2})$/.test(phrase) || (/^\d{2}$/.test(raw) && i > 0)) {
+			} else if(/^(?:20\d{2}|'\d{2})$/.test(phrase) || (/^\d{2}$/.test(raw) && (i > 0 || tokens.length > 1 && recognized(1, 1)))) {
 				tag = { field: "year", value: "20" + raw.slice(-2) };
 			} else if(classYear) {
 				tag = { field: "year", value: String(classYear) };
-			} else if(college && (collegeContext || size > 1 || /^[A-Z]{2}$/.test(raw))
+			} else if(college && (collegeContext || certainCollege || size > 1 || /^[A-Z]{2}$/.test(raw))
 				&& !(before === "from" && US_STATES[raw.toUpperCase()])) {
 				tag = { field: "college", value: college.value };
 				respell(i, size, college.name);
-			} else if(major && (majorContext || context || size > 1 || classes.has(after.replace(/s$/, ""))
+			} else if(major && (majorContext || context || certainMajor || size > 1 || classes.has(after.replace(/s$/, ""))
 				|| ["students", "in", "from"].includes(after) || raw === raw.toUpperCase())) {
 				tag = { field: "major", value: major };
 			} else if(/^[a-z]{2,}\d{1,4}$/i.test(raw)) {
@@ -582,7 +639,7 @@ export function naturalSearch(input: string, now = new Date()) {
 		} else {
 			if(!filler.test(word)) {
 				const { raw, start, end } = tokens[i];
-				const field = /^[A-Z]{2}$/.test(raw) ? "initials" : "name";
+				const field = /^[A-Z]{2}$/.test(raw) && !leadsName(i) ? "initials" : "name";
 				const previous = marks.at(-1);
 				if(excludes(field)) {
 					tags.push({ field, value: raw, excluded: true });
@@ -606,7 +663,7 @@ export function naturalSearch(input: string, now = new Date()) {
 		const { raw, start, end } = tokens[index];
 		const field = "name";
 		const previous = marks.at(-1);
-		if(previous?.field === field && !previous.excluded && !input.slice(previous.end, start).trim()) {
+		if(previous?.field === field && !previous.excluded && !input.slice(previous.end, start).replace(".", "").trim()) {
 			previous.end = end;
 			previous.value = input.slice(previous.start, end);
 		} else marks.push({ start, end, field, value: raw });
@@ -622,18 +679,23 @@ export function naturalSearch(input: string, now = new Date()) {
 			if(excluded || (field !== "initials" && field !== "name")) tags.push({field, value, excluded});
 		}
 	}
-	const hasInitials = marks.some(m => m.field === "initials");
-	const mixed = hasInitials && marks.some(m => m.field === "name");
-	if(hasInitials) mode = "initials";
+	if(marks.some(m => m.field === "initials") && !marks.some(m => m.field === "name" && !m.excluded)) mode = "initials";
 	const terms = marks.filter(m => (m.field === "initials" || m.field === "name") && !m.excluded);
 	const alternatives = !(first && last);
 	const tooMany = terms.length > 10 || tags.filter(t => t.field === "name" || t.field === "initials").length > 10;
-	const issue = mixed ? "Use names or initials in one search. Remove one type to continue."
-		: tooMany ? "Search up to 10 names or initials at once." : null;
-	if(alternatives && terms.length > 1 && !issue) {
-		for(const {field, value} of terms) tags.push({field, value});
-	}
-	const query = issue || (alternatives && terms.length > 1) ? "" : terms.map(m => m.value).join(" ");
+	const issue = tooMany ? "Search up to 10 names or initials at once." : null;
+	// "Ana with the initials AR" is one person. "Ana or JD", or letters that can't be Ana's, are two searches.
+	const named = terms.filter(m => m.field === "name");
+	const lettered = terms.filter(m => m.field === "initials");
+	const together = named.length > 0 && lettered.length > 0 && (named.length === 1 || !alternatives)
+		&& !terms.some((term, i) => i > 0 && /,|&|\b(?:or|and)\b/i.test(input.slice(terms[i - 1].end, term.start)))
+		&& lettered.every(({ value }) => {
+			const letters = value.toLowerCase().replace(/[\s.]/g, "");
+			return named.some(name => name.value.toLowerCase().split(/[\s-]+/).some(word => letters.includes(word[0])));
+		});
+	const separate = !together && terms.length > 1 && (alternatives || lettered.length > 0);
+	if(!issue) for(const { field, value } of separate ? terms : together ? lettered : []) tags.push({ field, value });
+	const query = issue || separate ? "" : (together ? named : terms).map(m => m.value).join(" ");
 	return { text: query, tags, mode, marks, issue, fixes, history: history.filter(Boolean).join(" ") };
 }
 
