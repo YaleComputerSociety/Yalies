@@ -175,4 +175,4 @@ jobs:
           curl -fsS --retry 3 https://api.yalies.io/v3/ping | grep -qx pong
           curl -fsS --retry 3 https://api.yalies.io/v3/filters | jq -e 'type == "object"' >/dev/null
           bash scripts/deploy/web.sh
-          curl -fsS --retry 3 https://yalies.io/whats-new >/dev/null
+          curl -fsS --retry 3 https://yalies.io/about >/dev/null

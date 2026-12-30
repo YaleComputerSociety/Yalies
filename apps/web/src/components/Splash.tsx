@@ -62,7 +62,7 @@ export default function Splash() {
 				<button className={styles.login} onClick={login}>Log in with CAS <span aria-hidden="true">→</span></button>
 			</section>
 			<nav aria-label="About Yalies">
-				<a href="/about">About</a><a href="/whats-new">What’s new</a><a href="/api">API</a>
+				<a href="/about">About</a><a href="/api">API</a>
 			</nav>
 		</main>
 	);

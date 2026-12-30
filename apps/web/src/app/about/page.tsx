@@ -16,7 +16,6 @@ export default function AboutPage() {
 				</p>
 
 				<div className={styles.section}>
-					<p><a href="/whats-new">What’s new</a> · <a href="/history">Yalies history</a></p>
 					<Team />
 					<h2>Sponsors</h2>
 					<p>
