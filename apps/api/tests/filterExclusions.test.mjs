@@ -1,6 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { Sequelize, QueryTypes, Op } from "sequelize";
+import { birthDateWhere } from "../build/helpers/birthDates.js";
 import { buildExcludedFiltersWhere, buildLocationIncludesWhere, parseExcludedFilters } from "../build/helpers/filterExclusions.js";
 
 // All fixture writes are confined to a temporary table in a rolled-back transaction.
@@ -52,4 +53,19 @@ test("exclusion values cannot inject SQL or become wildcard patterns", async () 
 test("unsupported and malformed exclusions fail validation", () => {
   for (const input of [[], "year", { school: ["Yale College"] }, { year: ["nope"] }, { major: "History" }, { major: [null] }]) assert.throws(() => parseExcludedFilters(input));
   assert.deepEqual(parseExcludedFilters({ year: ["2027", "2027"], major: [] }), { year: ["2027"] });
+});
+test("birthday ranges are inclusive, cross the new year, and exclusions keep unknown birthdays", async () => {
+  await sql.query("CREATE TEMP TABLE birthday_fixture (id integer, birth_month integer, birth_day integer) ON COMMIT DROP", { transaction });
+  await sql.query("INSERT INTO birthday_fixture VALUES (1,1,1),(2,1,11),(3,1,12),(4,12,20),(5,12,19),(6,3,5),(7,NULL,NULL),(8,2,29)", { transaction });
+  const ids = async where => (await sql.query(sql.getQueryInterface().queryGenerator.selectQuery("birthday_fixture",
+    { attributes: ["id"], where, order: [["id", "ASC"]] }), { transaction, type: QueryTypes.SELECT })).map(row => row.id);
+  const exclude = values => ids(buildExcludedFiltersWhere(parseExcludedFilters({ birth_date: values })));
+  for (const [value, expected] of [["1-1..1-11", [1, 2]], ["12-20..1-11", [1, 2, 4]], ["1-12..3-5", [3, 6, 8]], ["11-1..12-19", [5]], ["1", [1, 2, 3]], ["2-29", [8]]]) {
+    assert.deepEqual(await ids(birthDateWhere(value)), expected, value);
+    assert.deepEqual(await exclude([value]), [1, 2, 3, 4, 5, 6, 7, 8].filter(id => !expected.includes(id)), "not " + value);
+  }
+  for (const value of ["13-1..1-1", "1-11..1-1", "1..3", "1-1..", "1-0"]) {
+    assert.equal(birthDateWhere(value), null, value);
+    assert.throws(() => parseExcludedFilters({ birth_date: [value] }), /birthday/, value);
+  }
 });

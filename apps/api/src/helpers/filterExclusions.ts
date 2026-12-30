@@ -1,4 +1,5 @@
 import { US_STATES } from "yalies-shared";
+import { birthDateWhere, parseBirthDate } from "./birthDates.js";
 import { buildInitialsSearch, normalizeInitials } from "./nameSearch.js";
 import { Op, Sequelize, type WhereOptions } from "sequelize";
 
@@ -51,7 +52,7 @@ export function parseExcludedFilters(input: unknown): ExcludedFilters {
 		if(field === "name" && (values.length > 10 || values.some(v => v.length > 200))) throw new Error("Invalid name");
 		if(field === "is_saved" && values.some(v => v !== "true")) throw new Error("Invalid saved filter");
 		if(field === "upi" && values.some(v => !/^\d{8}$/.test(v))) throw new Error("Invalid UPI");
-		if(field === "birth_date" && values.some(value => !/^(?:[1-9]|1[0-2])(?:-(?:[1-9]|[12]\d|3[01]))?$/.test(value))) {
+		if(field === "birth_date" && values.some(value => !parseBirthDate(value))) {
 			throw new Error("Invalid excluded birthday");
 		}
 		if(field === "has_yalemoji" && values.some(value => value !== "true")) throw new Error("Invalid YaleMoji exclusion");
@@ -82,6 +83,10 @@ export function buildExcludedFiltersWhere(filters: ExcludedFilters): WhereOption
 		}
 		if(field === "birth_date") {
 			for(const value of values) {
+				if(value.includes("..")) {
+					conditions.push({ [Op.or]: [{ birth_month: null }, { birth_day: null }, { [Op.not]: birthDateWhere(value)! }] });
+					continue;
+				}
 				const [month, day] = value.split("-").map(Number);
 				conditions.push({ [Op.or]: [
 					{ birth_month: null }, { birth_month: { [Op.ne]: month } },

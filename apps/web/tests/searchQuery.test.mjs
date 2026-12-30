@@ -41,9 +41,13 @@ const editDistance = loadHelper("editDistance");
 const typos = loadHelper("typos");
 const majorTopics = loadHelper("majorTopics", { "./cardLabels": cardLabels, "./editDistance": editDistance, "./typos": typos });
 const { majorsFor, MAJOR_SUBJECTS, MAJOR_CATEGORIES } = majorTopics;
-const { naturalSearch, promptForCard, addTags, carryPhrases, editAnnotation, committedPhrases, replacePhrase, fixTypos } = loadHelper("naturalSearch", {
-	"./cardLabels": cardLabels, "./editDistance": editDistance, "./majorTopics": majorTopics, "./typos": typos,
-	"yalies-shared": loadHelper("../../../../packages/shared/location"),
+const location = loadHelper("../../../../packages/shared/location");
+const natural = loadHelper("naturalSearch", {
+	"./cardLabels": cardLabels, "./editDistance": editDistance, "./majorTopics": majorTopics, "./typos": typos, "yalies-shared": location,
+});
+const { naturalSearch, promptForCard, addTags, carryPhrases, editAnnotation, committedPhrases, replacePhrase, fixTypos } = natural;
+const { searchExamples } = loadHelper("searchExamples", {
+	"./cardLabels": cardLabels, "./majorTopics": majorTopics, "./naturalSearch": natural, "yalies-shared": location,
 });
 // Expectations name subjects. A search sends every major in them.
 const expandMajors = filters => Object.fromEntries(Object.entries(filters).map(([field, values]) =>
@@ -533,5 +537,51 @@ test("unknown words are names at the start or with a sign of a name, and ignored
 		const result = naturalSearch(input);
 		assert.equal(result.text, text, input);
 		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), expandMajors(filters), input);
+	}
+});
+
+test("birthday ranges read as one inclusive filter", () => {
+	for(const [input, value] of [
+		["birthdays between jan 1 and jan 11", "1-1..1-11"], ["birthdays jan 1-11", "1-1..1-11"],
+		["Jan 1 – Feb 3 birthdays", "1-1..2-3"], ["born between january 1st and 11th", "1-1..1-11"],
+		["dec 20 to jan 5 birthdays", "12-20..1-5"], ["birthdays from 1/1-1/11", "1-1..1-11"],
+		["jan-mar birthdays", "1-1..3-31"], ["birthdays from march to may", "3-1..5-31"],
+		["birthdays between januray 1 and 11", "1-1..1-11"], ["jan 11-1", "1-1..1-11"], ["jan 1-1", "1-1"],
+	]) {
+		const result = naturalSearch(input);
+		assert.equal(result.text, "", input);
+		assert.deepEqual(Array.from(result.tags, tag => [tag.field, tag.value]), [["birth_date", value]], input);
+	}
+	assert.deepEqual(Array.from(naturalSearch("jan 1 and jan 11 birthdays").tags, tag => tag.value), ["1-1", "1-11"]);
+	assert.equal(naturalSearch("birthdays between feb 30 and mar 2").text, "");
+	assert.equal(naturalSearch("people named Jan in BK").text, "Jan");
+	const mixed = naturalSearch("from dallas not born between jan 1 and 11 in bk").tags;
+	assert.deepEqual(Array.from(mixed, tag => [tag.value, !!tag.excluded]), [["Dallas", false], ["1-1..1-11", true], ["Berkeley College", false]]);
+	for(const input of ["birthdays between jan 1 and jan 11 in bk", "dec 20 to jan 5 birthdays"]) {
+		const [mark] = naturalSearch(input).marks;
+		const inverted = naturalSearch(editAnnotation(input, mark, "invert")).marks[0];
+		assert.deepEqual([inverted.value, inverted.excluded], [mark.value, true], input);
+	}
+	const card = promptForCard("jan 1-11 birthdays", { field: "college", value: "Berkeley College" });
+	assert.equal(naturalSearch(card).tags[0].value, "1-1..1-11");
+});
+
+test("example searches use only what is known about the viewer", () => {
+	const now = new Date(2026, 11, 29);
+	const person = { first_name: "Alex", last_name: "Rivera", college: "Berkeley College", year: 2029, major: "Computer Science",
+		address: "Dallas, TX", address_state: "TX", address_country: "United States", birth_month: 1, birth_day: 2 };
+	const examples = Array.from(searchExamples(person, Infinity, now));
+	for(const expected of ["People with the last name Rivera", "People with the initials AR", "Sophomores in Berkeley", "People from Dallas, TX",
+		"People majoring in Computer Science with a birthday in January", "Birthdays between Dec 30 and Jan 5"]) assert.ok(examples.includes(expected), expected);
+	assert.ok(Array.from(searchExamples(person, 30, now)).every(text => text.length <= 30));
+	assert.ok(Array.from(searchExamples({ ...person, address: "London", address_state: null, address_country: "United Kingdom" }, Infinity, now))
+		.includes("People from the United Kingdom"));
+	// Missing facts leave no gaps, and an unusual name is never misread.
+	assert.deepEqual(Array.from(searchExamples({}, Infinity, now)), []);
+	for(const last_name of ["Berkeley", "Texas", "May", "De La Cruz", "Major", "O’Neil"]) {
+		for(const text of searchExamples({ first_name: "Li", last_name }, Infinity, now)) {
+			const { text: name, tags } = naturalSearch(text, now);
+			assert.ok(["Li", last_name, "L" + last_name[0]].includes(name) && !tags.length, text);
+		}
 	}
 });
