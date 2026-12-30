@@ -19,5 +19,11 @@ export function getMajorIconKind(major: string): MajorIconKind {
 	if(/political science|politics/i.test(major)) return "government";
 	if(/economics/i.test(major)) return "line";
 	if(/engineering|physics/i.test(major)) return "drafting";
+	// Broader search categories.
+	if(/^tech/i.test(major)) return "computer";
+	if(/^(?:stem|sciences)$/i.test(major)) return "flask";
+	if(/life sciences/i.test(major)) return "dna";
+	if(/environment/i.test(major)) return "tree";
+	if(/social sciences/i.test(major)) return "government";
 	return "book";
 }

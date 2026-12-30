@@ -1,10 +1,12 @@
-import { parseLocation, US_STATES } from "yalies-shared";
-import { COLLEGE_ABBREVIATIONS, COLLEGE_SHORT_NAMES, MAJOR_ABBREVIATIONS } from "./cardLabels";
+import { COUNTRIES, COUNTRY_ALIASES, parseLocation, US_STATES } from "yalies-shared";
+import { COLLEGE_ABBREVIATIONS, COLLEGE_SHORT_NAMES } from "./cardLabels";
+import { distance } from "./editDistance";
+import { exactMajor, isJointMajor, isSubjectWord, majorsFor, nearSubject, softMajor, SUBJECT_NAMES } from "./majorTopics";
+import { matchCase, rememberRespelling, wasRespelled } from "./typos";
 
-export type SearchField = "city_state" | "name" | "initials" | "major" | "college" | "year" | "address_state" | "address_country" | "birth_date" | "has_yalemoji" | "suggested" | "netid" | "upi" | "is_saved";
+export type SearchField = "city" | "city_state" | "name" | "initials" | "major" | "college" | "year" | "address_state" | "address_country" | "birth_date" | "has_yalemoji" | "suggested" | "netid" | "upi" | "email" | "is_saved";
 export type SearchTag = { field: SearchField; value: string; excluded?: boolean };
 const colleges = new Map<string, string>();
-const majors = new Map<string, string>();
 const normalize = (phrase: string) => phrase.toLowerCase().replace(/\s+and\s+/g, " & ");
 for(const [name, code] of Object.entries(COLLEGE_ABBREVIATIONS)) {
 	for(const alias of [name, name.replace(/ College$/, ""), COLLEGE_SHORT_NAMES[name], code]) {
@@ -12,17 +14,37 @@ for(const [name, code] of Object.entries(COLLEGE_ABBREVIATIONS)) {
 	}
 }
 for(const [alias, code] of [["pm", "my"], ["si", "sm"], ["tr", "tc"]]) colleges.set(alias, colleges.get(code)!);
-for(const [name, short] of Object.entries(MAJOR_ABBREVIATIONS)) {
-	majors.set(normalize(name), name);
-	if(short !== "?") majors.set(normalize(short), name);
-}
-for(const [alias, name] of Object.entries({
-	cs: "Computer Science", compsci: "Computer Science", cogsci: "Cognitive Science",
-	polisci: "Political Science", maths: "Mathematics", stats: "Statistics and Data Science",
-	"s&ds": "Statistics and Data Science", "data science": "Statistics and Data Science",
-})) majors.set(alias, name);
 
 const states = new Map(Object.entries(US_STATES).map(([code, name]) => [name.toLowerCase(), code]));
+const locations: SearchField[] = ["city", "city_state", "address_state", "address_country"];
+const citySuffix = /^(?:city|town|village|township|suburb)$/;
+// "Virginia Beach" and "Jamaica Plain" are cities, not a state or country and a name.
+const cityEnding = /^(?:beach|springs|falls|heights|hills|park|plains?|lakes?|grove|valley|gardens|island|station|crossing|junction|harbor|creek|ridge|point|bay)$/;
+const cityOpening = /^(?:la|mt|mc|de|ft|st|el|n|s|e|w|north|south|east|west|new)$/;
+const cityNicknames: Record<string, string> = {
+	// Columbia is one letter from Colombia, but it is a city in several states.
+	columbia: "Columbia", "new york city": "New York, NY", nyc: "New York, NY", sf: "San Francisco, CA", philly: "Philadelphia", vegas: "Las Vegas",
+};
+const places: [string, SearchTag][] = [
+	...Array.from(states, ([name, value]): [string, SearchTag] => [name, { field: "address_state", value }]),
+	...COUNTRIES.map((value): [string, SearchTag] => [value.toLowerCase(), { field: "address_country", value }]),
+	...Object.entries(COUNTRY_ALIASES).map(([name, value]): [string, SearchTag] => [name, { field: "address_country", value }]),
+	...SUBJECT_NAMES.map(([name, value]): [string, SearchTag] => [name, { field: "major", value }]),
+];
+const placeTag = (value: string): SearchTag => ({ field: value.includes(", ") ? "city_state" : "city", value });
+// Common interests that aren't majors. They're left out instead of becoming a name.
+const notMajor = /^(?:business|pre-?(?:med|law)s?)$/;
+// Conversational padding, unless it opens the search: "like" there may be Luke.
+const padding = /^(?:kinda|kind-of|sorta|like|really|actually|very|super|just|even|basically|maybe|probably|mostly|also|into)$/;
+// "show me ana" and "who is ana" still open with the name.
+const command = /^(?:show|give|list|find|search|looking|for|me|i|am|want|to|see|can|you|please|do|does|who|which|is|am|there|are|the|a|an|my)$/;
+const group = /^(?:people|students?|undergrads?|undergraduates?|anyone|anybody|everyone|everybody|someone|somebody|yalies)$/;
+// Words of the search language itself. Only these, and the names of colleges,
+// majors and places, are ever a respelling. Other English words are left alone.
+const opening = ["people", "students", "everyone", "everybody", "anyone", "yalies"];
+const anywhere = ["studying", "majoring", "without", "except", "initials", "hometown", "birthday", "birthdays",
+	"yalemoji", "yalemojis", "sophomore", "sophomores", "freshman", "freshmen",
+	"january", "february", "september", "october", "november", "december"];
 const monthNames = "january february march april may june july august september october november december".split(" ");
 const months = new Map<string, number>([["sept", 9]]);
 monthNames.forEach((name, i) => {
@@ -31,50 +53,49 @@ monthNames.forEach((name, i) => {
 });
 
 const ignored = /^(?:girls?|boys?|guys?|gals?|ladies|men|women|males?|females?|male|female|woman|man|nonbinary|gender|non-binary|dudes?|feminine|masculine|gendered)$/i;
-const negative = /^(?:not|no|without|except|excluding|exclude|neither|isn't|aren't|don't|doesn't|outside|minus)$/;
-const filler = /^(?:show|give|list|find|search|yale|undergrads?|undergraduates?|for|please|me|all|the|who|which|whose|that|are|is|i|a|an|in|at|from|of|and|or|nor|with|people|anyone|everyone|somebody|someone|students?|yalies|init|home|hometown|country|state|named|called|names?|first|last|initials?|intials?|study|studies|studying|majors?|majoring|class|college|graduating|graduated|born|on|birthdays?|bdays?|b-day|have|has|having|but|also|residential|lives?|living|do|does|want|to|see|my|this|year|years|graduation|by|please|can|you|looking|go|goes|s|only)$/;
-const nameCue = /^(?:named|called|name)$/;
+const negative = /^(?:not|no|without|except|excluding|exclude|besides|neither|isn't|aren't|don't|doesn't|outside|minus)$/;
+const filler = /^(?:show|give|list|find|search|yale|undergrads?|undergraduates?|for|please|me|all|the|who|which|whose|that|are|is|am|there|i|a|an|in|at|from|of|and|or|nor|with|people|anyone|anybody|everyone|everybody|else|somebody|someone|students?|yalies|init|home|hometown|country|state|named|called|names?|first|last|initials?|intials?|study|studies|studying|majors?|majoring|class|college|graduating|graduated|born|on|birthdays?|bdays?|b-day|have|has|having|but|also|residential|lives?|living|do|does|want|to|see|my|this|year|years|graduation|by|e-?mails?|please|can|you|looking|go|goes|s|only|interested|currently|taking)$/;
+const everyone = /^(?:everyone|everybody|anyone|anybody|all)$/;
+const yaleEmail = /^[^@]+@(?:[a-z0-9-]+\.)*yale\.edu$/;
+const nameCue = /^(?:named|called|names?)$/;
 const pair = new RegExp("^\\p{L}{2}$", "u");
 const letter = new RegExp("^\\p{L}$", "u");
 const initialsCue = /^(?:init|initials?|intials?)$/;
 const majorCue = /^(?:majors?|majoring|studying|study|studies)$/;
+const majorSuffix = /^(?:majors?|concentrators?)$/;
+const joiner = /^(?:or|and|nor)$/;
 const dateCue = /^(?:birthdays?|born|bdays?|b-day)$/;
-
-// Restrict correction to a unique closest dictionary value with explicit
-// context. Long words can absorb two edits, short codes must match exactly.
-function distance(a: string, b: string, limit: number, sameStart = true) {
-	if(Math.abs(a.length - b.length) > limit || (sameStart && a[0] !== b[0])) return limit + 1;
-	let previous = Array.from({ length: b.length + 1 }, (_, i) => i);
-	let older = previous;
-	for(let i = 1; i <= a.length; i++) {
-		const row = [i];
-		for(let j = 1; j <= b.length; j++) {
-			row[j] = Math.min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + Number(a[i - 1] !== b[j - 1]));
-			if(i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
-				row[j] = Math.min(row[j], older[j - 2] + 1);
-			}
-		}
-		if(Math.min(...row) > limit) return limit + 1;
-		older = previous;
-		previous = row;
-	}
-	return previous[b.length];
-}
 
 function resolve(choices: Map<string, string>, phrase: string, correct: boolean) {
 	const exact = choices.get(phrase);
-	if(exact || !correct || phrase.length < 5) return exact;
+	if(exact) return { value: exact, name: phrase };
+	if(!correct || phrase.length < 5) return;
 	let best = phrase.length >= 8 ? 2 : 1;
-	let match: string | undefined;
+	let match: { value: string; name: string } | undefined;
 	choices.forEach((value, alias) => {
-		if(phrase.split(" ").length !== alias.split(" ").length) return;
+		if(phrase.split(" ").length !== alias.split(" ").length || wasRespelled(phrase, alias)) return;
 		const score = distance(phrase, alias, best);
 		if(score < best || (score === best && match === undefined)) {
 			best = score;
-			match = value;
-		} else if(score === best && match !== value) match = "";
+			match = { value, name: alias };
+		} else if(score === best && match?.value !== value) match = { value: "", name: alias };
 	});
-	return match || undefined;
+	return match?.value ? match : undefined;
+}
+
+// What "from X" most likely misspells. Stricter than colleges, because many
+// cities resemble a country: Portland is two edits from Poland.
+function closestPlace(phrase: string) {
+	if(phrase.length < 4) return;
+	let best = phrase.length >= 10 ? 3 : 2;
+	let match: { tag: SearchTag; name: string } | undefined;
+	for(const [name, tag] of places) {
+		// Four letters may only have lost one, as in "Texs".
+		if(phrase.length === 4 && name.length !== 5 || wasRespelled(phrase, name)) continue;
+		const score = distance(phrase, name, best - 1);
+		if(score < best) { best = score; match = { tag: { ...tag }, name }; }
+	}
+	return match;
 }
 
 export type Annotation = {
@@ -102,7 +123,7 @@ function cityState(words: string[]) {
 		const city = words.slice(0, -n);
 		if(city.some(w => !localityWord.test(w) || filler.test(w.toLowerCase()) || ignored.test(w) || negative.test(w))) continue;
 		const name = city.join(" ");
-		if(city.some(w => dotted.test(w)) || name.length > 100 || name.length < 2 || majors.has(normalize(name)) || colleges.has(normalize(name)) && name.length === 2) continue;
+		if(city.some(w => dotted.test(w)) || name.length > 100 || name.length < 2 || exactMajor(name) || colleges.has(normalize(name)) && name.length === 2) continue;
 		return capitalize(name) + ", " + state;
 	}
 }
@@ -113,22 +134,192 @@ export function hometownTag(label: string, state?: string | null, country?: stri
 	return pair && pair.endsWith(", " + state) ? { field: "city_state", value: pair } : { field: "address_state", value: state };
 }
 
+type Respelling = { start: number; end: number; typed: string; word: string };
+
 export function naturalSearch(input: string, now = new Date()) {
-	const tokens = Array.from(input.matchAll(/[^\s,;:!?()“”"]+/g), match => {
+	const tokens = Array.from(input.matchAll(/[^\s,;:!?()<>“”"]+/g), match => {
 		const raw = match[0].replace(/\.+$/, "");
 		return { raw, lower: raw.toLowerCase().replace(/’/g, "'"), start: match.index!, end: match.index! + raw.length };
 	}).filter(token => token.raw);
+	// Take "business" out along with the word that joined it to the rest.
+	for(let i = 0; i < tokens.length; i++) {
+		const split = tokens[i].lower === "pre" && /^(?:med|law)s?$/.test(tokens[i + 1]?.lower ?? "");
+		if(!split && !notMajor.test(tokens[i].lower) || nameCue.test(tokens[i - 1]?.lower) || nameCue.test(tokens[i + 1]?.lower)) continue;
+		tokens.splice(i, split ? 2 : 1);
+		let cue = i - 1;
+		if(joiner.test(tokens[cue]?.lower ?? "")) tokens.splice(cue, 1);
+		else if(joiner.test(tokens[i]?.lower ?? "")) tokens.splice(i, 1);
+		else {
+			// "not in business" excludes nothing, so the "not" can't reach the next filter.
+			while(cue >= 0 && (/^(?:in|the|a|for)$/.test(tokens[cue].lower) || majorCue.test(tokens[cue].lower))) cue--;
+			if(cue >= 0 && (negative.test(tokens[cue].lower) || tokens[cue].lower === "but")) tokens.splice(cue, 1);
+		}
+		i = Math.max(-1, i - 2);
+	}
+	for(let i = tokens.length - 1; i > 0; i--) {
+		if(!padding.test(tokens[i].lower) || nameCue.test(tokens[i - 1].lower) || nameCue.test(tokens[i + 1]?.lower ?? "")) continue;
+		// "but also" adds a filter, where "but" alone may exclude one.
+		if(tokens[i].lower === "also" && tokens[i - 1].lower === "but") continue;
+		tokens.splice(i, 1);
+	}
+	const fixes: Respelling[] = [];
+	const respell = (index: number, size: number, target: string) => {
+		const words = target.split(" ");
+		const add = (from: number, to: number, word: string) => {
+			const start = tokens[from].start;
+			const end = tokens[to].end;
+			const typed = input.slice(start, end);
+			if(typed.toLowerCase().replace(/’/g, "'") !== word) fixes.push({ start, end, typed, word });
+		};
+		if(words.length !== size) add(index, index + size - 1, target);
+		else words.forEach((word, j) => { if(word !== "&") add(index + j, index + j, word); });
+	};
 	// Correct only common prompt scaffolding. Keep offsets, spelling and explicit
 	// names intact, and never retry a zero-result search with a real filter dropped.
 	for(let i = 0; i < tokens.length; i++) {
 		const token = tokens[i];
 		if(token.lower.length < 5 || filler.test(token.lower) || nameCue.test(tokens[i - 1]?.lower)
 			|| nameCue.test(tokens[i + 1]?.lower)) continue;
-		const correction = ["people", "students", "everyone", "anyone", "yalies"].find(word =>
-			distance(token.lower, word, 1, false) <= 1);
-		if(correction && (i === 0 || filler.test(tokens[i - 1].lower))) token.lower = correction;
+		if(exactMajor(token.raw) || /^(?:sophomore|freshm[ae]n)s?$/.test(token.lower)) continue;
+		const near = (words: string[], limit: number, sameStart = true) => words.find(word =>
+			// A rejected "yalemoji" shouldn't come back as "yalemojis".
+			![word, word + "s", word.replace(/s$/, "")].some(form => wasRespelled(token.lower, form)) && distance(token.lower, word, limit, sameStart) <= limit);
+		const correction = (i === 0 || filler.test(tokens[i - 1].lower)) && near(opening, 1, false)
+			|| token.lower.length > 5 && (near(anywhere, 1) || token.lower.length >= 8 && near(anywhere, 2))
+			|| i > 0 && (token.lower.length > 5 || exactMajor(tokens[i - 1].raw)) && near(["majors", "major"], 1);
+		if(!correction || anywhere.includes(token.lower)) continue;
+		respell(i, 1, correction);
+		token.lower = correction;
+		token.raw = matchCase(token.raw, correction);
 	}
 	const at = (index: number) => tokens[index]?.lower ?? "";
+	const comma = (index: number) => index > 0 && !!tokens[index] && input.slice(tokens[index - 1].end, tokens[index].start).includes(",");
+	const text = (start: number, end: number) => tokens.slice(start, end).map(t => t.raw).join(" ");
+	// "cs, com sci or econ majors" shares one cue at the end of the list.
+	const listsMajors = (index: number): boolean => {
+		const joined = joiner.test(at(index));
+		if(!joined && !comma(index)) return false;
+		const start = index + Number(joined);
+		for(let end = Math.min(start + 7, tokens.length); end > start; end--) {
+			if((majorSuffix.test(at(end)) || listsMajors(end)) && (exactMajor(text(start, end)) || listedMajor(start, end))) return true;
+		}
+		return false;
+	};
+	// A short word in a list may be a name: "Dan or math majors".
+	const listedMajor = (start: number, end: number) => text(start, end).length >= 6 ? softMajor(text(start, end)) : undefined;
+	// "studying X" and "majoring in X" name a major. In "cs majors in X" or
+	// "American studies X" the cue already belongs to the major before it.
+	const studies = (index: number) => {
+		const cue = index - 1 - Number(at(index - 1) === "in");
+		if(!majorCue.test(at(cue))) return false;
+		const previous = marks.at(-1);
+		return !previous || previous.end <= tokens[cue].start
+			&& !(majorSuffix.test(at(cue)) && previous.field === "major" && previous.end === tokens[cue - 1]?.end);
+	};
+	// Only an explicit cue lets a misspelled or shortened phrase become a major.
+	const softMajorAt = (start: number) => {
+		let end = start;
+		while(end < tokens.length && end < start + 7 && !(end > start && comma(end)) && !majorCue.test(at(end))
+			&& !ignored.test(at(end)) && !negative.test(at(end)) && (!filler.test(at(end)) || end > start && /^(?:of|the)$/.test(at(end)))) end++;
+		if(end === start) return;
+		const cued = studies(start);
+		for(let tail = start + 1; !cued && tail < end; tail++) {
+			if(exactMajor(text(tail, end)) && !tokens.slice(start, tail).every(t => isSubjectWord(t.raw))) return;
+		}
+		const value = cued || majorSuffix.test(at(end)) ? softMajor(text(start, end))
+			: listsMajors(end) ? listedMajor(start, end) : undefined;
+		if(value) return { ...value, size: end - start };
+		for(let size = Math.min(5, end - start); size > 0; size--) {
+			const match = nearSubject(text(start, start + size), tokens.length === 1);
+			if(match) return { value: match.value, size, fixes: new Map<string, string>(), name: match.name };
+		}
+	};
+	const respellMajor = (start: number, soft: NonNullable<ReturnType<typeof softMajorAt>>) => {
+		if(soft.name) return respell(start, soft.size, soft.name);
+		for(let i = start; i < start + soft.size; i++) {
+			const word = soft.fixes.get(at(i).replace(/'/g, ""));
+			if(word) respell(i, 1, word);
+		}
+	};
+	// The word after "from" or "in" is an origin unless it names something else.
+	const originCue = (index: number) => {
+		const cue = index - 1 - Number(["the", "is"].includes(at(index - 1)));
+		if(/^(?:from|in|hometown)$/.test(at(cue))) return at(cue - 1) !== "interested" && !(/^major/.test(at(cue - 1)) && studies(index));
+		if(at(index - 1) === "of" && citySuffix.test(at(index - 2))) return true;
+		// "from Dallas or Houston", "from Dallas, Houston"
+		const previous = marks.at(-1);
+		if(!previous || !locations.includes(previous.field)) return false;
+		if(["or", "and", "nor"].includes(at(index - 1))) return previous.end === tokens[index - 2]?.end;
+		return previous.field === "city" && previous.end === tokens[index - 1]?.end && comma(index);
+	};
+	const endsPlace = (index: number, opened = false) => {
+		const { raw, lower } = tokens[index];
+		const breaks = comma(index) || !localityWord.test(raw) || filler.test(lower) || ignored.test(lower) || negative.test(lower)
+			|| lower === "exclude" || lower === "other" || majorCue.test(lower) || majorSuffix.test(lower) || initialsCue.test(lower)
+			|| nameCue.test(lower);
+		// "North Branford" is a city although Branford is a college.
+		return breaks || !opened && (colleges.has(lower) || classes.has(lower.replace(/s$/, "")) || months.has(lower)
+			|| states.has(lower) || !!parseLocation(raw).address_country
+			|| [1, 2, 3].some(size => index + size <= tokens.length && !!exactMajor(text(index, index + size))));
+	};
+	const isRegion = (phrase: string) => states.has(phrase.toLowerCase()) || !!parseLocation(phrase).address_country;
+	const placeEnd = (start: number) => {
+		let end = start + 1;
+		while(end < tokens.length && end < start + 6 && !endsPlace(end, end === start + 1 && cityOpening.test(at(start)))) end++;
+		return end;
+	};
+	const placeAt = (start: number): { tag: SearchTag; size: number } | undefined => {
+		const { raw } = tokens[start];
+		if(!localityWord.test(raw) || filler.test(at(start)) || citySuffix.test(at(start))) return;
+		const cued = originCue(start);
+		const end = placeEnd(start);
+		if(cityEnding.test(at(start + 1)) && !comma(start + 1) && !isRegion(text(start, start + 2))
+			&& !citySuffix.test(at(start + 2)) && (cued || isRegion(raw))) {
+			return { tag: { field: "city", value: capitalize(text(start, start + 2)) }, size: 2 };
+		}
+		const phrase = text(start, end);
+		// "from SF Ana" still names the city.
+		const alone = cityNicknames[at(start)];
+		if(alone && (end === start + 1 || raw === raw.toUpperCase())
+			&& (cued || at(start) === "nyc" || at(start + 1) === "hometown" || citySuffix.test(at(start + 1)))) {
+			return { tag: placeTag(alone), size: 1 + Number(citySuffix.test(at(start + 1))) };
+		}
+		const nickname = cityNicknames[phrase.toLowerCase()];
+		if(nickname && end > start + 1) return { tag: placeTag(nickname), size: end - start };
+		if(COUNTRIES.some(country => country.toLowerCase() === phrase.toLowerCase())) return;
+		// "La Jolla", but "LA" is Louisiana.
+		if(cued && end > start + 1 && /^(?:la|mt|mc|de)$/.test(at(start)) && raw !== raw.toUpperCase()) {
+			return { tag: { field: "city", value: capitalize(phrase) }, size: end - start };
+		}
+		if(at(end) === "hometown" && !isRegion(phrase) && !colleges.has(phrase.toLowerCase()) && !cityState(phrase.split(" "))) {
+			return { tag: { field: "city", value: capitalize(phrase) }, size: end - start };
+		}
+		// "Dallas city" is certain. "Mexico City" and "Kansas City" keep the word.
+		let suffix = end - 1;
+		while(suffix > start && !citySuffix.test(at(suffix))) suffix--;
+		if(suffix > start) {
+			const base = text(start, suffix);
+			const named = states.has(base.toLowerCase()) || COUNTRIES.some(country => country.toLowerCase() === base.toLowerCase());
+			return { tag: { field: "city", value: capitalize(named ? text(start, suffix + 1) : base) }, size: suffix + 1 - start };
+		}
+	};
+	const originAt = (start: number): { tag: SearchTag; size: number; name?: string } | undefined => {
+		if(!originCue(start) || !localityWord.test(tokens[start].raw) || filler.test(at(start))) return;
+		let end = placeEnd(start);
+		if(text(start, end).length < 3) return;
+		for(let size = end - start; size > 0; size--) {
+			// "Granada Hills" is no misspelling of Grenada.
+			if(size < end - start && cityEnding.test(at(end - 1))) break;
+			const match = closestPlace(text(start, start + size).toLowerCase());
+			if(match) return { ...match, size };
+		}
+		const tag: SearchTag = { field: "city", value: capitalize(text(start, end)) };
+		// "Berlin, Germany" is one place. Separate filters would find all of Germany.
+		for(let size = 1; size <= 3 && end + size <= tokens.length; size++) {
+			if(parseLocation(text(end, end + size)).address_country && !["or", "and"].includes(at(end))) end += size;
+		}
+		return { tag, size: end - start };
+	};
 	const postfix = new Set<number>();
 	const tags: SearchTag[] = [];
 	const marks: Annotation[] = [];
@@ -165,12 +356,20 @@ export function naturalSearch(input: string, now = new Date()) {
 		}
 	}
 	if(tokens.length === 1 && Object.hasOwn(US_STATES, at(0).toUpperCase()) && !colleges.has(at(0))) initialGroups.set(0, 1);
-	const first = tokens.some((t, i) => t.lower === "first" && at(i + 1) === "name");
-	const last = tokens.some((t, i) => t.lower === "last" && at(i + 1) === "name");
+	const first = tokens.some((t, i) => t.lower === "first" && /^names?$/.test(at(i + 1)));
+	const last = tokens.some((t, i) => t.lower === "last" && /^names?$/.test(at(i + 1)));
 	let mode: NameMode = first === last ? "full_name" : first ? "first_name" : "last_name";
 	let negate = false;
 	let lastExcluded = false;
 	let explicitName = false;
+	// Names open a search. Later, an unknown word needs a name's capital letter,
+	// a list of names, or a cue such as "named". Otherwise it's just a word.
+	const startsName = (index: number) => {
+		if(tokens[index].raw[0] !== tokens[index].lower[0] || at(index - 1) === "is") return true;
+		if(names.at(-1) === index - 1 || joiner.test(at(index - 1)) && names.at(-1) === index - 2) return true;
+		const earlier = tokens.slice(0, index).filter(t => !command.test(t.lower));
+		return earlier.length < 2 && !earlier.some(t => group.test(t.lower) || ignored.test(t.lower));
+	};
 	const history = tokens.map((t, i) => {
 		const between = input.slice(t.end, tokens[i + 1]?.start);
 		return t.raw + (dotted.test(t.raw) && between.startsWith(".") ? "." : "") + (/[,;]/.test(between) ? "," : "");
@@ -179,6 +378,9 @@ export function naturalSearch(input: string, now = new Date()) {
 		const word = at(i);
 		const before = at(i - 1) === "the" ? at(i - 2) : at(i - 1);
 		const next = at(i + 1);
+		// "not Ana, Bob and Sam" excludes every item of the same type.
+		const excludes = (field: SearchField) => negate
+			|| (lastExcluded && (at(i - 1) === "and" || comma(i)) && tags.at(-1)?.field === field);
 		if(ignored.test(word) || (word === "non" && next === "binary")) {
 			negate = false;
 			if(word === "non") history[i++] = "";
@@ -187,7 +389,8 @@ export function naturalSearch(input: string, now = new Date()) {
 		}
 		if(initialGroups.has(i)) {
 			const length = initialGroups.get(i)!;
-			if(negate) {
+			lastExcluded = excludes("initials");
+			if(lastExcluded) {
 				const value = tokens.slice(i, i + length).map(t => t.raw).join("");
 				tags.push({ field: "initials", value, excluded: true });
 				marks.push({ field: "initials", value, excluded: true, start: tokens[i].start, end: tokens[i + length - 1].end });
@@ -198,6 +401,17 @@ export function naturalSearch(input: string, now = new Date()) {
 				marks.push({ field: "initials", start, end, value: input.slice(start, end) });
 			}
 			i += length;
+			continue;
+		}
+		if(yaleEmail.test(word)) {
+			const tag: SearchTag = { field: "email", value: word };
+			if(negate) tag.excluded = true;
+			tags.push(tag);
+			marks.push({ ...tag, start: tokens[i].start, end: tokens[i].end });
+			lastExcluded = negate;
+			negate = false;
+			explicitName = false;
+			i++;
 			continue;
 		}
 		// "Yavin name exclude" attaches to the previous type. An already
@@ -211,8 +425,19 @@ export function naturalSearch(input: string, now = new Date()) {
 		}
 		if(negative.test(word)) { negate = true; explicitName = false; i++; continue; }
 		if(word === "or" || word === "nor") { negate ||= lastExcluded; i++; continue; }
-		if(word === "but") { negate = false; i++; continue; }
-		if(nameCue.test(word)) {
+		if(word === "other" && next === "than") { negate = true; explicitName = false; i += 2; continue; }
+		if(word === "but") {
+			// "everyone but Ana" excludes; "cs majors but in BK" only adds a filter.
+			const quantified = everyone.test(before) || (before === "else" && everyone.test(at(i - 2)));
+			negate = quantified || (tokens.slice(0, i).some(t => everyone.test(t.lower))
+				&& !["also", "only", "in", "at", "from", "with", "who", "are"].includes(next));
+			if(negate) explicitName = false;
+			i++;
+			continue;
+		}
+		if(citySuffix.test(word) && next === "of") { i += 2; continue; }
+		if(/^(?:known|referred)$/.test(word) && ["as", "to"].includes(next)) { i++; continue; }
+		if(nameCue.test(word) || word === "as" && ["known", "to"].includes(before) || word === "by" && before === "goes") {
 			explicitName = true;
 			i++;
 			continue;
@@ -220,30 +445,42 @@ export function naturalSearch(input: string, now = new Date()) {
 		if(["in", "from", "at", "with", "studying", "majoring", "born", "class"].includes(word)) explicitName = false;
 		const literalName = (explicitName && !filler.test(word) && !majorCue.test(next) && !/^'?\d+$/.test(word))
 			|| next === "name" || (["first", "last"].includes(next) && at(i + 2) === "name");
-		if(literalName && negate && !filler.test(word)) {
+		if(literalName && excludes("name") && !filler.test(word)) {
 			let end = i;
-			while(at(end + 1) && !filler.test(at(end + 1)) && !ignored.test(at(end + 1)) && !negative.test(at(end + 1))) end++;
+			while(at(end + 1) && !filler.test(at(end + 1)) && !ignored.test(at(end + 1)) && !negative.test(at(end + 1)) && !comma(end + 1)) end++;
 			const value = tokens.slice(i, end + 1).map(t => t.raw).join(" ");
 			tags.push({ field: "name", value, excluded: true });
 			marks.push({ field: "name", value, excluded: true, start: tokens[i].start, end: tokens[end].end });
+			lastExcluded = true;
 			negate = false;
 			i = end + 1;
 			continue;
 		}
-		if(literalName && !filler.test(word)) { names.push(i++); continue; }
+		if(literalName && !filler.test(word)) { lastExcluded = false; names.push(i++); continue; }
 		let tag: SearchTag | undefined;
 		let size = Math.min(7, tokens.length - i);
-		for(; size > 0; size--) {
+		const soft = softMajorAt(i);
+		const place = placeAt(i);
+		if(place) ({ tag, size } = place);
+		for(; !tag && size > 0; size--) {
+			// "studying english lit" is one phrase, not English and a name.
+			if(soft && size > 1 && size === soft.size && !exactMajor(text(i, i + size))) {
+				tag = { field: "major", value: soft.value };
+				respellMajor(i, soft);
+				break;
+			}
 			const raw = tokens.slice(i, i + size).map(t => t.raw).join(" ");
 			const phrase = normalize(raw).replace(/’/g, "'");
 			const after = at(i + size);
 			const standalone = size === tokens.length;
 			const qualifier = after === "home" ? at(i + size + 1) : after;
 			const context = standalone || ["hometown", "country", "state"].includes(qualifier) || negate || ["in", "at", "from", "or", "and", "college", "outside"].includes(before);
-			const collegeContext = context || (i > 0 && !!after && colleges.has(phrase) && phrase.length > 2) || after === "college" || after === "students" || classes.has(after.replace(/s$/, "")) || majors.has(after);
-			const majorContext = majorCue.test(before) || majorCue.test(after) || (before === "in" && majorCue.test(at(i - 2)));
+			const collegeContext = context || (i > 0 && !!after && colleges.has(phrase) && phrase.length > 2) || after === "college" || after === "students" || classes.has(after.replace(/s$/, "")) || !!exactMajor(after);
+			const majorContext = studies(i) || majorSuffix.test(after) || listsMajors(i + size);
 			const college = resolve(colleges, phrase, collegeContext);
-			const major = resolve(majors, phrase, majorContext);
+			const exact = exactMajor(raw);
+			// "cs and math" is both subjects, "cs & math" the joint major.
+			const major = exact && /\sand\s/i.test(raw) && isJointMajor(exact) ? undefined : exact;
 			const classYear = classes.get(phrase.replace(/s$/, ""));
 			const month = months.get(phrase);
 			const day = /^(\d{1,2})(?:st|nd|rd|th)?$/.exec(after);
@@ -281,7 +518,8 @@ export function naturalSearch(input: string, now = new Date()) {
 				tag = { field: "year", value: String(classYear) };
 			} else if(college && (collegeContext || size > 1 || /^[A-Z]{2}$/.test(raw))
 				&& !(before === "from" && US_STATES[raw.toUpperCase()])) {
-				tag = { field: "college", value: college };
+				tag = { field: "college", value: college.value };
+				respell(i, size, college.name);
 			} else if(major && (majorContext || context || size > 1 || classes.has(after.replace(/s$/, ""))
 				|| ["students", "in", "from"].includes(after) || raw === raw.toUpperCase())) {
 				tag = { field: "major", value: major };
@@ -290,15 +528,25 @@ export function naturalSearch(input: string, now = new Date()) {
 			} else if(/^\d{8}$/.test(raw)) {
 				tag = { field: "upi", value: raw };
 			} else if(context && (!filler.test(phrase) || before === "from")) {
-				const state = states.get(phrase) || (before === "from" && Object.hasOwn(US_STATES, raw.toUpperCase()) ? raw.toUpperCase() : null);
+				const state = states.get(phrase) || (["from", "in"].includes(before) && Object.hasOwn(US_STATES, raw.toUpperCase()) ? raw.toUpperCase() : null);
 				const country = parseLocation(raw).address_country;
 				if(state) tag = { field: "address_state", value: state };
 				else if(typeof country === "string" && !/\d/.test(raw)) tag = { field: "address_country", value: country };
 			}
 			if(tag) break;
 		}
+		if(!tag && soft) {
+			size = soft.size;
+			tag = { field: "major", value: soft.value };
+			respellMajor(i, soft);
+		}
+		const origin = tag ? undefined : originAt(i);
+		if(origin) {
+			({ tag, size } = origin);
+			if(origin.name) respell(i, size, origin.name);
+		}
 		if(tag) {
-			if(before === "and" && lastExcluded && tags[tags.length - 1]?.field === tag.field) negate = true;
+			negate = excludes(tag.field);
 			if(!negate || tag.field !== "suggested") {
 				if(negate) tag.excluded = true;
 				tags.push(tag);
@@ -308,11 +556,24 @@ export function naturalSearch(input: string, now = new Date()) {
 			negate = false;
 			i += size;
 		} else {
-			if(!filler.test(word) && !negate) {
-				if(/^[A-Z]{2}$/.test(tokens[i].raw)) {
-					const { raw, start, end } = tokens[i];
-					marks.push({ field: "initials", value: raw, start, end });
-				} else names.push(i);
+			if(!filler.test(word)) {
+				const { raw, start, end } = tokens[i];
+				const field = /^[A-Z]{2}$/.test(raw) ? "initials" : "name";
+				const previous = marks.at(-1);
+				if(excludes(field)) {
+					tags.push({ field, value: raw, excluded: true });
+					marks.push({ field, value: raw, excluded: true, start, end });
+					lastExcluded = true;
+					negate = false;
+				} else if(field === "name" && lastExcluded && previous?.field === "name" && !input.slice(previous.end, start).trim()) {
+					// The rest of an excluded full name.
+					previous.end = end;
+					previous.value = tags[tags.length - 1].value = input.slice(previous.start, end);
+				} else {
+					lastExcluded = false;
+					if(field === "initials") marks.push({ field, value: raw, start, end });
+					else if(startsName(i)) names.push(i);
+				}
 			}
 			i++;
 		}
@@ -348,17 +609,30 @@ export function naturalSearch(input: string, now = new Date()) {
 	if(alternatives && terms.length > 1 && !issue) {
 		for(const {field, value} of terms) tags.push({field, value});
 	}
-	const text = issue || (alternatives && terms.length > 1) ? "" : terms.map(m => m.value).join(" ");
-	return { text, tags, mode, marks, issue, history: history.filter(Boolean).join(" ") };
+	const query = issue || (alternatives && terms.length > 1) ? "" : terms.map(m => m.value).join(" ");
+	return { text: query, tags, mode, marks, issue, fixes, history: history.filter(Boolean).join(" ") };
+}
+
+// Rewrite a submitted search with its typos fixed, and remember each fix.
+// The result must still mean the same search, or the text stays as typed.
+export function fixTypos(input: string) {
+	const parsed = naturalSearch(input);
+	if(parsed.issue || !parsed.fixes.length) return input;
+	const fixes = [...parsed.fixes].sort((a, b) => b.start - a.start);
+	const fixed = fixes.reduce((text, { start, end, typed, word }) =>
+		text.slice(0, start) + matchCase(typed, word) + text.slice(end), input);
+	const meaning = ({ tags, text, mode }: ReturnType<typeof naturalSearch>) => JSON.stringify([tags, text, mode]);
+	if(meaning(naturalSearch(fixed)) !== meaning(parsed)) return input;
+	for(const { typed, word } of fixes) rememberRespelling(typed, word);
+	return fixed;
 }
 
 // Card taps replace just the selected category and any personal name.
 // Rebuild with explicit cues so an ambiguous value still resolves on replay.
 export function promptForCard(prompt: string, selected: SearchTag) {
-	const locations: SearchField[] = ["city_state", "address_state", "address_country"];
 	const keep = naturalSearch(prompt).tags.filter(tag => tag.field !== selected.field &&
 		!(locations.includes(selected.field) && locations.includes(tag.field)) &&
-		!["netid", "upi", "name", "initials"].includes(tag.field));
+		!["netid", "upi", "email", "name", "initials"].includes(tag.field));
 	return [...keep, selected].map(tag => filterPhrase(tag.field, tag.value, tag.excluded)).join(" ");
 }
 
@@ -369,6 +643,7 @@ function filterPhrase(field: SearchField, value: string, excluded = false) {
 	case "college": return prefix + "in " + value;
 	case "name": return prefix + "named " + value;
 	case "initials": return prefix + "initials " + value;
+	case "city": return prefix + "from " + value + " city";
 	case "city_state":
 	case "address_state":
 	case "address_country": return prefix + "from " + value;
@@ -388,51 +663,25 @@ export function addTags(filters: Record<string, string[]>, tags: SearchTag[]) {
 	const next = { ...filters };
 	for(const { field, value, excluded } of tags) {
 		const key = excluded ? "exclude_" + field : field;
-		next[key] = Array.from(new Set([...(next[key] ?? []), value]));
+		const values = field === "major" ? majorsFor(value) : [value];
+		next[key] = Array.from(new Set([...(next[key] ?? []), ...values]));
+		// Subjects overlap, so "math majors not cs" keeps both lists: exclusions win.
+		if(field === "major") continue;
 		const opposite = excluded ? field : "exclude_" + field;
 		if(next[opposite]) next[opposite] = next[opposite].filter(item => item !== value);
 	}
 	return next;
 }
 
-// Only surface completions that reparse to the same directory request.
-export function prediction(input: string, parsed = naturalSearch(input)) {
-	const mark = parsed.marks.at(-1);
-	if(parsed.issue) return "";
-	if(mark?.field === "initials" && /\sinit$/i.test(input) && input.length <= 196) return "ials";
-	if(!mark || mark.end !== input.trimEnd().length || mark.excluded) return "";
-	const phrase = input.slice(mark.start, mark.end);
-	const prefix = input.slice(0, mark.start);
-	let suffix = "";
-	if(mark.field === "college" && !/\bcollege\b/i.test(input) && !/\b(?:in|at)\s+$/i.test(prefix)) suffix = "college";
-	if(mark.field === "major" && !/\b(?:majors?|studying|majoring)\b/i.test(input)) suffix = "major";
-	if(mark.field === "address_country") suffix = "home country";
-	if(mark.field === "address_state") suffix = "home state";
-	if(mark.field === "city_state" && !/\bhometown\b/i.test(input)) suffix = "hometown";
-	if(mark.field === "name" && !/\b(?:name[d]?|called)\b/i.test(prefix)) suffix = "name";
-	if(mark.field === "initials" && !/\b(?:init|initials?|intials?)\b/i.test(prefix) && !phrase.includes(".")) suffix = "initials";
-	if(!suffix || input.trimEnd().length + suffix.length >= 200) return "";
-	const candidate = naturalSearch(input.trimEnd() + " " + suffix);
-	return candidate.text === parsed.text && candidate.mode === parsed.mode &&
-		JSON.stringify(candidate.tags) === JSON.stringify(parsed.tags) ? suffix : "";
-}
-
-export function acceptPrediction(input: string) {
-	const suffix = prediction(input);
-	const accepted = input.trimEnd() + (suffix && suffix !== "ials" ? " " : "") + suffix;
-	return /\binit\b/i.test(accepted) && accepted.length <= 196 && naturalSearch(accepted).mode === "initials"
-		? accepted.replace(/\binit\b/i, "initials") : accepted;
-}
-
 // A filter can have a type before or after its value. Preserve the user's
 // spelling and keep all offsets in the original, editable prompt.
 const qualifiers: Partial<Record<SearchField, string>> = {
-	college: "(?:residential )?college", major: "majors?|majoring in|studying",
-	name: "(?:(?:first|last) )?name|named|called", initials: "init|initials?|intials?",
-	address_country: "(?:home )?country", address_state: "(?:home )?state", city_state: "hometown",
-	year: "class of|class|year", birth_date: "birthdays?|bdays?|born(?: on| in)?",
+	college: "(?:residential )?college", major: "majors?|majoring|studying|study|studies|concentrators?",
+	name: "(?:(?:first|last) )?names?|named|called", initials: "init|initials?|intials?",
+	address_country: "(?:home )?country", address_state: "(?:home )?state", city_state: "hometown", city: "hometown",
+	email: "e-?mails?", year: "class of|class|year", birth_date: "birthdays?|bdays?|born(?: on| in)?",
 };
-const negationPrefix = new RegExp("\\b(" + negative.source.slice(1, -1) + ")\\s+$", "i");
+const negationPrefix = new RegExp("\\b(" + negative.source.slice(1, -1) + "|but|other than)(?:\\s+for)?\\s+$", "i");
 
 export type Phrase = Annotation & {
 	from: number;
@@ -450,7 +699,7 @@ export function phrases(input: string, marks: Annotation[]) {
 		const cue = qualifiers[field];
 		const left = input.slice(boundary, start);
 		const right = input.slice(end, marks[index + 1]?.start);
-		const prefix = cue && left.match(new RegExp("\\b(?:" + cue + ")\\s+$", "i"))?.[0];
+		const prefix = cue && left.match(new RegExp("\\b(?:" + cue + ")" + (field === "major" ? "(?:\\s+in)?" : "") + "\\s+$", "i"))?.[0];
 		const suffix = cue && right.match(new RegExp("^\\s+(?:" + cue + ")\\b", "i"))?.[0];
 		let from = start - (prefix?.length ?? 0);
 		let to = end + (suffix?.length ?? 0);
@@ -471,10 +720,27 @@ export function phrases(input: string, marks: Annotation[]) {
 	});
 }
 
-// Predictions can use the live word. Only completed words get interactive UI.
-export function committedPhrases(input: string, submitted: boolean) {
-	const complete = submitted ? input : input.replace(/\S+$/, "");
-	return phrases(complete, naturalSearch(complete).marks);
+export function committedPhrases(input: string) {
+	return phrases(input, naturalSearch(input).marks);
+}
+
+// Follow an edit without parsing it. Filters the edit touches become plain text
+// until the next evaluation, and the ones after it move along.
+export function carryPhrases(marks: Phrase[], before: string, after: string) {
+	const shared = Math.min(before.length, after.length);
+	let head = 0;
+	while(head < shared && before[head] === after[head]) head++;
+	let tail = 0;
+	while(tail < shared - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+	const end = before.length - tail;
+	const shift = after.length - before.length;
+	const joins = (character?: string) => !!character && /[^\s,;:!?()<>“”"]/.test(character);
+	return marks.flatMap((mark): Phrase[] => {
+		if(mark.to <= head) return mark.to === head && joins(after[head]) ? [] : [mark];
+		if(mark.from < end || (mark.from === end && joins(after[end + shift - 1]))) return [];
+		return [{ ...mark, start: mark.start + shift, end: mark.end + shift, from: mark.from + shift, to: mark.to + shift,
+			valueStart: mark.valueStart + shift, valueEnd: mark.valueEnd + shift }];
+	});
 }
 
 export function replacePhrase(input: string, phrase: Phrase, replacement: string) {

@@ -6,7 +6,7 @@ import NavigationShell from "../components/NavigationShell";
 
 export const metadata: Metadata = {
 	title: "Yalies",
-	description: "The Yale search engine! ✨",
+	description: "Find classmates, birthdays, and people in your college or major with the Yale student directory.",
 };
 
 const themeScript = `

@@ -56,7 +56,7 @@ export type ParsedLocation = {
 	address_country: string | null;
 };
 
-const COUNTRIES: string[] = [
+export const COUNTRIES: string[] = [
 	"Afghanistan", "Albania", "Algeria", "Andorra", "Angola", "Antigua and Barbuda",
 	"Argentina", "Armenia", "Australia", "Austria", "Azerbaijan", "Bahamas", "Bahrain",
 	"Bangladesh", "Barbados", "Belarus", "Belgium", "Belize", "Benin", "Bhutan",

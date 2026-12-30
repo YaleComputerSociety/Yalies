@@ -2,15 +2,14 @@
 import { API_URL } from "@/consts";
 import { splitFilterSelections } from "@/helpers/filterSelection";
 import Notifications from "@/components/Notifications";
-import { naturalSearch, promptForCard, addTags, type SearchTag, type NameMode } from "@/helpers/naturalSearch";
+import { fixTypos, naturalSearch, promptForCard, addTags, type SearchTag, type NameMode } from "@/helpers/naturalSearch";
 import PeopleGrid, { CardFilterContext } from "@/components/PeopleGrid";
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { Person, API, MAX_FILTER_LIST_MATCHES, YALE_COLLEGE } from "yalies-shared";
 import { NavbarContent, useSession } from "@/components/NavigationShell";
 import AddAllToListButton from "@/components/AddAllToListButton";
-import Splash from "@/components/Splash";
+import Splash, { takeLoginSearch } from "@/components/Splash";
 import DirectoryComposer from "@/components/DirectoryComposer";
-import CollegeDeck from "@/components/CollegeDeck";
 import BirthdaySection from "@/components/BirthdaySection";
 import PersonModal from "@/components/PersonModal";
 import MobileLoadingOverlay from "@/components/MobileLoadingOverlay";
@@ -44,17 +43,8 @@ function mergeResults(previous: Person[], batch: Person[]) {
 }
 
 export default function HomePage() {
-	const { isAuthenticated, setAuthenticated, viewerMissingYaleMoji, netid } = useSession();
+	const { isAuthenticated, setAuthenticated, viewerMissingYaleMoji } = useSession();
 	const homeCache = getHomeCache();
-	const [cards, setCards] = useState(false);
-	useEffect(() => {
-		try { setCards(localStorage.getItem("yalies-view") === "cards"); } catch { /* Storage disabled */ }
-	}, []);
-	function chooseView(next: boolean) {
-		setCards(next);
-		try { localStorage.setItem("yalies-view", next ? "cards" : "classic"); } catch { /* Session only */ }
-	}
-
 	const [isUnauthenticated, setUnauthenticated] = useState(false);
 	const [people, setPeople] = useState<Person[]>(homeCache?.people ?? []);
 	const [birthdayDate] = useState(() => new Date());
@@ -75,7 +65,6 @@ export default function HomePage() {
 	const [isSearching, setIsSearching] = useState(!homeCache);
 	const [searchError, setSearchError] = useState<string | null>(null);
 	const [luckyPerson, setLuckyPerson] = useState<Person | null>(null);
-	const [stacked, setStacked] = useState(false);
 	const [isCompact, setIsCompact] = useState<boolean | null>(null);
 	const [listMatches, setListMatches] = useState<{ request: string; count: number; netids: string[] } | null>(null);
 	const filterDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -126,7 +115,6 @@ export default function HomePage() {
 	useEffect(() => {
 		const updateCompact = () => {
 			setIsCompact(window.innerWidth <= 1024);
-			setStacked(window.innerWidth <= 540);
 		};
 		updateCompact();
 		window.addEventListener("resize", updateCompact);
@@ -336,6 +324,34 @@ export default function HomePage() {
 		}
 	}, [people, birthdayPeople, birthdaySeed, hasHiddenBirthdays, filters, prompt, query, searchMode, currentPage, hasReachedEnd, browseSeed, isSearching]);
 
+	const runSearch = useCallback((typed: string, pin: Person | null = null) => {
+		const text = fixTypos(typed);
+		const parsed = naturalSearch(text);
+		if(parsed.issue) { setSearchboxText(text); return; }
+		invalidateHomeCache();
+		pendingSubmission.current = parsed.marks.length ? { text: parsed.history, query: parsed.text } : null;
+		setPrompt(text);
+		setSearchboxText(text);
+		setPinned(pin);
+		setSearchMode(parsed.mode);
+		setFilters(addTags(DEFAULT_FILTERS, parsed.tags));
+		setQuery(parsed.text);
+		setIsSearching(true);
+		activeSearchRequest.current?.abort();
+		searchRequestVersion.current++;
+		setPeople([]);
+		setHasReachedEnd(false);
+		setCurrentPage(0);
+		setBrowseSeed(getRandomBrowseSeed());
+		setSearchError(null);
+	}, []);
+
+	useEffect(() => {
+		if(!isAuthenticated || isUnauthenticated) return;
+		const pending = takeLoginSearch();
+		if(pending) runSearch(pending);
+	}, [isAuthenticated, isUnauthenticated, runSearch]);
+
 	if(isUnauthenticated) {
 		return (
 			<>
@@ -356,27 +372,6 @@ export default function HomePage() {
 	const browsing = filtersAreDefault && query.length === 0;
 	const showBirthdays = browsing && (birthdayPeople.length > 0 || hasHiddenBirthdays);
 
-	const runSearch = (text: string, pin: Person | null = null) => {
-		const parsed = naturalSearch(text);
-		if(parsed.issue) { setSearchboxText(text); return; }
-		invalidateHomeCache();
-		pendingSubmission.current = parsed.marks.length ? { text: parsed.history, query: parsed.text } : null;
-		setPrompt(text);
-		setSearchboxText(text);
-		setPinned(pin);
-		setSearchMode(parsed.mode);
-		setFilters(addTags(DEFAULT_FILTERS, parsed.tags));
-		setQuery(parsed.text);
-		setIsSearching(true);
-		activeSearchRequest.current?.abort();
-		searchRequestVersion.current++;
-		setPeople([]);
-		setHasReachedEnd(false);
-		setCurrentPage(0);
-		setBrowseSeed(getRandomBrowseSeed());
-		setSearchError(null);
-	};
-
 	const onFeelingLucky = () => {
 		const candidates = people.length > 0 ? people : visibleBirthdays;
 		if(candidates.length === 0) return;
@@ -396,7 +391,6 @@ export default function HomePage() {
 		if(!value && prompt) runSearch("");
 		else setSearchboxText(value);
 	}} submit={runSearch} busy={isSearching} addAll={addAllToList}>
-		<button onClick={() => chooseView(!cards)}>{cards ? "Classic" : "Cards"}</button>
 		{pinned && <button onClick={() => setPinned(null)}>Unpin {pinned.first_name}</button>}
 	</DirectoryComposer>;
 	return (
@@ -413,14 +407,11 @@ export default function HomePage() {
 			)}
 			<CardFilterContext.Provider value={filterFromCard}>
 				{showBirthdays && <BirthdaySection
-					cards={cards}
 					people={visibleBirthdays}
 					hasHiddenPeople={hasHiddenBirthdays}
 				/>}
-				{cards && browsing && netid && <CollegeDeck key={netid} netid={netid} seed={birthdaySeed} />}
 				<PeopleGrid
 					key={pinned?.netid ?? "directory"}
-					layout={!cards ? "classic" : pinned ? "deck" : !browsing && !suggested ? "years" : stacked ? "deck" : "portrait"}
 					people={visiblePeople}
 					loadMoreFunction={getPeople}
 					hasReachedEnd={hasReachedEnd}

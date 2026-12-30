@@ -2,15 +2,26 @@ import { US_STATES } from "yalies-shared";
 import { buildInitialsSearch, normalizeInitials } from "./nameSearch.js";
 import { Op, Sequelize, type WhereOptions } from "sequelize";
 
-const EXCLUDABLE_FIELDS = new Set(["city_state", "name", "initials", "is_saved", "netid", "upi", "year", "college", "major", "address_country", "address_state", "birth_date", "has_yalemoji"]);
+const EXCLUDABLE_FIELDS = new Set(["city", "city_state", "name", "initials", "is_saved", "netid", "upi", "email", "year", "college", "major", "address_country", "address_state", "birth_date", "has_yalemoji"]);
 export type ExcludedFilters = Record<string, string[]>;
 
-// Always bind the locality to a real state. Never match a city nationwide.
+// Bind the locality to a real state. A city alone uses the separate city filter.
 export function validateCities(input: unknown) {
 	if(input === undefined) return;
 	if(!Array.isArray(input) || input.length > 20 || input.some(value =>
 		typeof value !== "string" || !/^\p{L}[\p{L}\p{M} .’'-]{0,99}, [A-Z]{2}$/u.test(value)
 		|| !Object.hasOwn(US_STATES, value.slice(-2)))) throw new Error("Expected City, ST");
+}
+
+export function validateCityNames(input: unknown) {
+	if(input === undefined) return;
+	if(!Array.isArray(input) || input.length > 20 || input.some(value =>
+		typeof value !== "string" || !/^\p{L}[\p{L}\p{M} .’'-]{1,99}$/u.test(value))) throw new Error("Expected city names");
+}
+
+// Compare with a boolean instead of wrapping in Op.not, which Sequelize ignores here.
+function cityNameMatch(city: string, matches = true) {
+	return Sequelize.where(Sequelize.fn("yalies_city_match", Sequelize.col("address"), city), matches) as unknown as WhereOptions;
 }
 
 function cityMatch(value: string): WhereOptions {
@@ -35,6 +46,7 @@ export function parseExcludedFilters(input: unknown): ExcludedFilters {
 			throw new Error("Excluded filter values must be an array of nonempty strings");
 		}
 		if(field === "city_state") validateCities(values);
+		if(field === "city") validateCityNames(values);
 		if(field === "initials" && (values.length > 10 || values.some(v => !normalizeInitials(v)))) throw new Error("Invalid initials");
 		if(field === "name" && (values.length > 10 || values.some(v => v.length > 200))) throw new Error("Invalid name");
 		if(field === "is_saved" && values.some(v => v !== "true")) throw new Error("Invalid saved filter");
@@ -54,6 +66,10 @@ export function buildExcludedFiltersWhere(filters: ExcludedFilters): WhereOption
 	const conditions: WhereOptions[] = [];
 	for(const [field, values] of Object.entries(filters)) {
 		if(["has_yalemoji", "is_saved", "name"].includes(field)) continue; // Handled by PeopleRouter.
+		if(field === "city") {
+			for(const value of values) conditions.push({ [Op.or]: [cityNameMatch(value, false), { address: null }] });
+			continue;
+		}
 		if(field === "city_state" || field === "initials") {
 			for(const value of values) {
 				const match = field === "city_state" ? cityMatch(value) : buildInitialsSearch(normalizeInitials(value)!);
@@ -72,6 +88,9 @@ export function buildExcludedFiltersWhere(filters: ExcludedFilters): WhereOption
 					...(day ? [{ birth_day: null }, { birth_day: { [Op.ne]: day } }] : []),
 				] });
 			}
+		} else if(field === "email") {
+			conditions.push({ [Op.or]: [{ email: null }, Sequelize.where(Sequelize.fn("LOWER", Sequelize.col("email")),
+				{ [Op.notIn]: values.map(value => value.trim().toLowerCase()) })] });
 		} else if(field === "address_country") {
 			for(const country of values) {
 				conditions.push({ [Op.or]: [{ address_country: { [Op.ne]: country } }, { address_country: null }] });
@@ -96,7 +115,7 @@ export function buildLocationIncludesWhere(filters: Record<string, unknown>): Wh
 	const conditions: WhereOptions[] = values("address_country").map(country => ({ [Op.or]: [
 		{ address_country: country }, { address: { [Op.iLike]: `%${country}%` } },
 	] }));
-	conditions.push(...values("city_state").map(cityMatch));
+	conditions.push(...values("city_state").map(cityMatch), ...values("city").map(city => cityNameMatch(city)));
 	const states = values("address_state");
 	if(states.length > 0) conditions.push({ address_state: { [Op.in]: states } });
 	return conditions.length > 0 ? { [Op.or]: conditions } : {};

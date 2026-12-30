@@ -36,10 +36,18 @@ test("only exact uppercase college codes after the first word act as filters", (
 	assert.equal(result.filterObject.college[0], "Berkeley College");
 });
 
-const { naturalSearch, promptForCard, addTags, acceptPrediction, prediction, editAnnotation, committedPhrases, replacePhrase } = loadHelper("naturalSearch", {
-	"./cardLabels": loadHelper("cardLabels"),
+const cardLabels = loadHelper("cardLabels");
+const editDistance = loadHelper("editDistance");
+const typos = loadHelper("typos");
+const majorTopics = loadHelper("majorTopics", { "./cardLabels": cardLabels, "./editDistance": editDistance, "./typos": typos });
+const { majorsFor, MAJOR_SUBJECTS, MAJOR_CATEGORIES } = majorTopics;
+const { naturalSearch, promptForCard, addTags, carryPhrases, editAnnotation, committedPhrases, replacePhrase, fixTypos } = loadHelper("naturalSearch", {
+	"./cardLabels": cardLabels, "./editDistance": editDistance, "./majorTopics": majorTopics, "./typos": typos,
 	"yalies-shared": loadHelper("../../../../packages/shared/location"),
 });
+// Expectations name subjects. A search sends every major in them.
+const expandMajors = filters => Object.fromEntries(Object.entries(filters).map(([field, values]) =>
+	[field, /major$/.test(field) ? Array.from(new Set(values.flatMap(value => Array.from(majorsFor(value))))) : values]));
 test("natural queries resolve to real directory filters and retain name fragments", () => {
 	for(const [input, name, expected] of [
 		["CS Majors in BK", "", { major: ["Computer Science"], college: ["Berkeley College"] }],
@@ -56,7 +64,7 @@ test("natural queries resolve to real directory filters and retain name fragment
 	]) {
 		const result = naturalSearch(input, new Date(2026, 11, 29));
 		assert.equal(result.text, name, input);
-		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), expected, input);
+		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), expandMajors(expected), input);
 	}
 });
 
@@ -100,7 +108,7 @@ test("natural prompts, dates, negative scope and explicit names", () => {
 		const result = naturalSearch(input);
 		assert.equal(result.text, text, input);
 		assert.equal(result.mode, mode, input);
-		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), filters, input);
+		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), expandMajors(filters), input);
 		assert.ok(result.marks.every((mark, i) => mark.start >= (result.marks[i-1]?.end ?? 0) && mark.end <= input.length));
 	}
 });
@@ -109,12 +117,12 @@ test("card taps keep date and exclusion context but release the name", () => {
 	const prompt = promptForCard("Alex studying CS without a YaleMoji no Mar", {field:"college", value:"Berkeley College"});
 	const result = naturalSearch(prompt);
 	assert.equal(result.text, "");
-	assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), {
+	assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), expandMajors({
 		major: ["Computer Science"], exclude_has_yalemoji: ["true"], exclude_birth_date: ["3"], college: ["Berkeley College"],
-	});
+	}));
 });
 
-test("abbreviations resolve by context and predictions preserve the submitted meaning", () => {
+test("abbreviations resolve by context, with or without the type spelled out", () => {
 	for(const [prompt, accepted, field, value] of [
 		["td", "td college", "college", "Timothy Dwight College"],
 		["td ", "td college", "college", "Timothy Dwight College"],
@@ -132,13 +140,12 @@ test("abbreviations resolve by context and predictions preserve the submitted me
 		["CS", "CS major", "major", "Computer Science"],
 		["CS Majors in BK", "CS Majors in BK", "college", "Berkeley College"],
 	]) {
-		assert.equal(acceptPrediction(prompt), accepted, prompt);
-		assert.equal(acceptPrediction(accepted), accepted, "idempotent " + prompt);
-		const mark = naturalSearch(accepted).marks.at(-1);
-		assert.equal(mark.field, field, prompt);
-		assert.equal(mark.value, value, prompt);
+		for(const text of [prompt, accepted]) {
+			const mark = naturalSearch(text).marks.at(-1);
+			assert.equal(mark.field, field, text);
+			assert.equal(mark.value, value, text);
+		}
 	}
-	assert.equal(prediction("td "), "college");
 });
 
 test("cities require a state and don't consume a separate name or filter", () => {
@@ -155,7 +162,7 @@ test("cities require a state and don't consume a separate name or filter", () =>
 	]) {
 		const result = naturalSearch(prompt);
 		assert.equal(result.text, name, prompt);
-		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), filters, prompt);
+		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), expandMajors(filters), prompt);
 	}
 });
 
@@ -203,14 +210,13 @@ test("names and initials support alternatives but never mix", () => {
 });
 
 test("a college separates name phrases without splitting full names", () => {
-	const input = "alex chen berkeley bro";
+	const input = "alex chen berkeley Bro";
 	const result = naturalSearch(input);
 	assert.equal(result.issue, null);
 	assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), {
-		college: ["Berkeley College"], name: ["alex chen", "bro"],
+		college: ["Berkeley College"], name: ["alex chen", "Bro"],
 	});
 	assert.deepEqual(Array.from(result.marks, m => m.field), ["name", "college", "name"]);
-	assert.deepEqual(naturalSearch(acceptPrediction(input)).tags, result.tags);
 });
 
 test("near misses on people don't turn into a name filter", () => {
@@ -224,15 +230,35 @@ test("near misses on people don't turn into a name filter", () => {
 	}
 });
 
-test("feedback waits for a boundary, but guesses stay live", () => {
-	assert.equal(prediction("yavin"), "name");
-	for(const word of ["p", "peo", "people", "td", "berkeley", "yavin", "cs"]) {
-		assert.equal(committedPhrases(word, false).length, 0);
+test("a Yale email finds that person, and never becomes a name", () => {
+	for(const [input, filters] of [
+		["Alex.Lee@yale.edu", { email: ["alex.lee@yale.edu"] }],
+		["email alex.lee@yale.edu.", { email: ["alex.lee@yale.edu"] }],
+		["mailto:alex.lee@aya.yale.edu", { email: ["alex.lee@aya.yale.edu"] }],
+		["a.b@yale.edu, <sam@yale.edu>", { email: ["a.b@yale.edu", "sam@yale.edu"] }],
+		["CS majors not alex.lee@yale.edu", { major: ["Computer Science"], exclude_email: ["alex.lee@yale.edu"] }],
+	]) {
+		const result = naturalSearch(input);
+		assert.equal(result.issue, null, input);
+		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), expandMajors(filters), input);
 	}
-	assert.equal(committedPhrases("td ", false)[0].field, "college");
-	assert.equal(committedPhrases("td i", false)[0].field, "college");
-	assert.equal(committedPhrases("td initials ", false)[0].field, "initials");
-	assert.equal(committedPhrases("td initials", true)[0].field, "initials");
+	assert.ok(naturalSearch("alex@yale.edu.example.com").tags.every(tag => tag.field !== "email"));
+	assert.equal(promptForCard("alex.lee@yale.edu", { field: "year", value: "2029" }), "class of 2029");
+});
+
+test("typing keeps untouched filters in place and releases the edited one", () => {
+	const before = "CS majors in BK";
+	const marks = committedPhrases(before);
+	const carried = after => Array.from(carryPhrases(marks, before, after), m => after.slice(m.from, m.to) + "|" + after.slice(m.valueStart, m.valueEnd));
+	assert.deepEqual(carried(before), ["CS majors|CS", "in BK|BK"]);
+	assert.deepEqual(carried("CS majors in BK from Canada"), ["CS majors|CS", "in BK|BK"]);
+	assert.deepEqual(carried("Alex CS majors in BK"), ["CS majors|CS", "in BK|BK"]);
+	assert.deepEqual(carried("CS majors or not in BK"), ["CS majors|CS", "in BK|BK"]);
+	assert.deepEqual(carried("CS majors in BKx"), ["CS majors|CS"]);
+	assert.deepEqual(carried("xCS majors in BK"), ["in BK|BK"]);
+	assert.deepEqual(carried("CS majors in B"), ["CS majors|CS"]);
+	assert.deepEqual(carried(""), []);
+	assert.equal(carryPhrases([], "", "td college").length, 0);
 });
 
 test("type and negation stay within a single decoration around the original value", () => {
@@ -246,12 +272,12 @@ test("type and negation stay within a single decoration around the original valu
 		["exclude name Yavin", "exclude name Yavin", "Yavin"],
 		["no march birthdays", "no march birthdays", "march"],
 	]) {
-		const [mark] = committedPhrases(input, true);
+		const [mark] = committedPhrases(input);
 		assert.equal(input.slice(mark.from, mark.to), whole, input);
 		assert.equal(input.slice(mark.valueStart, mark.valueEnd), core, input);
 	}
 	const prompt = "people without cs major in BK";
-	assert.equal(replacePhrase(prompt, committedPhrases(prompt, true)[0], "econ major"), "people econ major in BK");
+	assert.equal(replacePhrase(prompt, committedPhrases(prompt)[0], "econ major"), "people econ major in BK");
 });
 
 test("inversion retains cue order, wording, case and other filters", () => {
@@ -283,4 +309,229 @@ test("neighboring exclusions keep independent scopes", () => {
 	assert.equal(editAnnotation(both, naturalSearch(both).marks[1], "invert"), input);
 	const avatar = "people without a yalemoji";
 	assert.equal(editAnnotation(avatar, naturalSearch(avatar).marks[0], "invert"), "people with a yalemoji");
+});
+
+test("exclusions reach names, initials and everyone-but phrasing", () => {
+	for(const [input, text, mode, filters] of [
+		["not JD", "", "initials", {exclude_initials:["JD"]}],
+		["not JD or AB", "", "initials", {exclude_initials:["JD","AB"]}],
+		["not Ana in Berkeley", "", "full_name", {exclude_name:["Ana"],college:["Berkeley College"]}],
+		["not Ana Silva in Berkeley", "", "full_name", {exclude_name:["Ana Silva"],college:["Berkeley College"]}],
+		["not Ana, Bob and Sam", "", "full_name", {exclude_name:["Ana","Bob","Sam"]}],
+		["not named Ana, Bob and Sam", "", "full_name", {exclude_name:["Ana","Bob","Sam"]}],
+		["Ana but not Silva", "Ana", "full_name", {exclude_name:["Silva"]}],
+		["everyone but Ana", "", "full_name", {exclude_name:["Ana"]}],
+		["everybody but cs majors", "", "full_name", {exclude_major:["Computer Science"]}],
+		["everyone but JD", "", "initials", {exclude_initials:["JD"]}],
+		["everyone except for Ana or Bob", "", "full_name", {exclude_name:["Ana","Bob"]}],
+		["everyone in BK but Ana", "", "full_name", {college:["Berkeley College"],exclude_name:["Ana"]}],
+		["everyone other than seniors named Ana", "Ana", "full_name", {exclude_year:["2027"]}],
+		["everyone except last name Chen", "", "last_name", {exclude_name:["Chen"]}],
+		["cs majors but in BK", "", "full_name", {major:["Computer Science"],college:["Berkeley College"]}],
+		["not in BK Ana or Bob", "", "full_name", {exclude_college:["Berkeley College"],name:["Ana","Bob"]}],
+		["not interested in cs", "", "full_name", {exclude_major:["Computer Science"]}],
+	]) {
+		const result = naturalSearch(input, new Date(2026, 11, 29));
+		assert.equal(result.issue, null, input);
+		assert.equal(result.text, text, input);
+		assert.equal(result.mode, mode, input);
+		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), expandMajors(filters), input);
+	}
+	const input = "everyone but Ana";
+	const flipped = editAnnotation(input, naturalSearch(input).marks[0], "invert");
+	assert.equal(flipped, "everyone Ana");
+	assert.equal(naturalSearch(flipped).text, "Ana");
+});
+
+test("first and last name lists keep their mode, and majors share a trailing cue", () => {
+	for(const [input, mode, filters] of [
+		["first name Ana or Bob", "first_name", {name:["Ana","Bob"]}],
+		["last name Morse or Chen in BK", "last_name", {name:["Morse","Chen"],college:["Berkeley College"]}],
+		["last names Chen, Lee and May", "last_name", {name:["Chen","Lee","May"]}],
+		["name Morse or JE", "full_name", {name:["Morse","JE"]}],
+		["cs or econ majors in BK", "full_name", {major:["Computer Science","Economics"],college:["Berkeley College"]}],
+		["cs, math or econ majors", "full_name", {major:["Computer Science","Mathematics","Economics"]}],
+		["not cs or econ majors", "full_name", {exclude_major:["Computer Science","Economics"]}],
+	]) {
+		const result = naturalSearch(input);
+		assert.equal(result.text, "", input);
+		assert.equal(result.mode, mode, input);
+		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), expandMajors(filters), input);
+	}
+});
+
+test("subjects and categories find every major that includes them", () => {
+	const names = Object.keys(cardLabels.MAJOR_ABBREVIATIONS);
+	for(const [topic, included, left] of [
+		["math", ["Mathematics", "Computer Science & Mathematics", "Applied Mathematics"], ["Computer Science"]],
+		["biology", ["Molecular,Cellular,Dev Biology", "Ecology & Evolutionary Biology", "Molecular Biophysics & Biochem"], ["Neuroscience"]],
+		["engineering", ["Mechanical Engineering", "Elec Engineering & Comp Sci", "Engineering Sci-Environmental"], ["Computer Science"]],
+		["stem", ["Physics", "Computer Science", "Biomedical Engineering", "Mathematics"], ["Economics", "History"]],
+		["social sciences", ["Economics", "Political Science (Int.)"], ["Physics"]],
+	]) {
+		for(const major of included) assert.ok(majorsFor(topic).includes(major), topic + ": " + major);
+		for(const major of left) assert.ok(!majorsFor(topic).includes(major), topic + ": " + major);
+	}
+	for(const major of Object.keys(MAJOR_SUBJECTS)) assert.ok(names.includes(major), major);
+	for(const topic of [...Object.values(MAJOR_SUBJECTS), ...Object.values(MAJOR_CATEGORIES)].flat()) {
+		assert.ok(majorsFor(topic).every(major => names.includes(major)), topic);
+	}
+	// A tapped card finds its own major, whatever punctuation the name has.
+	for(const major of names) {
+		const filters = addTags({}, naturalSearch(promptForCard("", { field: "major", value: major })).tags);
+		assert.deepEqual(Object.keys(filters), ["major"], major);
+		assert.ok(filters.major.includes(major), major);
+	}
+});
+
+test("a major cue allows shortened and misspelled subjects, and nothing else does", () => {
+	for(const [input, text, filters] of [
+		["com sci majors", "", {major:["Computer Science"]}],
+		["studying com sci", "", {major:["Computer Science"]}],
+		["people studying in cmptr sci", "", {major:["Computer Science"]}],
+		["studying physcs or chem in BK", "", {major:["Physics","Chemistry"],college:["Berkeley College"]}],
+		["com sci or econ majors", "", {major:["Computer Science","Economics"]}],
+		["eng majors", "", {major:["eng"]}],
+		["people studying engineering", "", {major:["Engineering"]}],
+		["cs and math majors", "", {major:["Computer Science","Mathematics"]}],
+		["cs+math majors", "", {major:["Computer Science & Mathematics"]}],
+		["stem majors not cs", "", {major:["STEM"],exclude_major:["Computer Science"]}],
+		["Phil studying history", "Phil", {major:["History"]}],
+		["Anthony studying cs", "Anthony", {major:["Computer Science"]}],
+		["cs majors Phil", "Phil", {major:["Computer Science"]}],
+		["Dan or math majors", "Dan", {major:["Mathematics"]}],
+		["cs majors in texas", "", {major:["Computer Science"],address_state:["TX"]}],
+		["Ana com sci", "Ana com sci", {}],
+		["Matt cs majors", "Matt", {major:["Computer Science"]}],
+		["mech engineering majors", "", {major:["Mechanical Engineering"]}],
+		["enviromental engineering majors", "", {major:["Environmental Engineering"]}],
+	]) {
+		const result = naturalSearch(input);
+		assert.equal(result.text, text, input);
+		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), expandMajors(filters), input);
+	}
+	assert.ok(majorsFor("eng").includes("English") && majorsFor("eng").includes("Mechanical Engineering"));
+});
+
+test("an unknown place after from or in is a city, and the closest known value otherwise", () => {
+	for(const [input, text, filters] of [
+		["someone from BK", "", {college:["Berkeley College"]}],
+		["someone from CS", "", {major:["Computer Science"]}],
+		["from dallas", "", {city:["Dallas"]}],
+		["cs majors in dallas", "", {major:["Computer Science"],city:["Dallas"]}],
+		["from dallas cs majors", "", {city:["Dallas"],major:["Computer Science"]}],
+		["from Dallas, Houston or Austin in BK", "", {city:["Dallas","Houston","Austin"],college:["Berkeley College"]}],
+		["not from Dallas or Houston", "", {exclude_city:["Dallas","Houston"]}],
+		["people from grand rapids named Ana", "Ana", {city:["Grand Rapids"]}],
+		["from Conneticut", "", {address_state:["CT"]}],
+		["from Untied States", "", {address_country:["United States"]}],
+		["from Portland", "", {city:["Portland"]}],
+		["from Columbia", "", {city:["Columbia"]}],
+		["from St. Louis", "", {city:["St Louis"]}],
+		["from Virginia Beach", "", {city:["Virginia Beach"]}],
+		["from Rhode Island", "", {address_state:["RI"]}],
+		["from LA", "", {address_state:["LA"]}],
+		["from La Jolla", "", {city:["La Jolla"]}],
+		["from Berlin, Germany", "", {city:["Berlin"]}],
+		["Holland city", "", {city:["Holland"]}],
+		["from mexico city", "", {city:["Mexico City"]}],
+		["from salt lake city seniors", "", {city:["Salt Lake"],year:["2027"]}],
+		["the city of dallas", "", {city:["Dallas"]}],
+		["from new york", "", {address_state:["NY"]}],
+		["from new york city", "", {city_state:["New York, NY"]}],
+		["from Texas Ana", "Ana", {address_state:["TX"]}],
+		["Dallas", "Dallas", {}],
+		["named Dallas city", "Dallas city", {}],
+		["majoring in business", "", {}],
+	]) {
+		const result = naturalSearch(input, new Date(2026, 11, 29));
+		assert.equal(result.text, text, input);
+		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), expandMajors(filters), input);
+	}
+	for(const input of ["from dallas", "from dallas or houston", "Holland city", "from mexico city"]) {
+		const mark = naturalSearch(input).marks[0];
+		const flip = naturalSearch(editAnnotation(input, mark, "invert")).marks[0];
+		assert.equal(flip.value, mark.value, input);
+		assert.equal(flip.excluded, true, input);
+	}
+});
+
+test("business, pre-med and pre-law drop out without touching other filters", () => {
+	for(const [input, text, filters] of [
+		["business majors", "", {}], ["pre-med", "", {}], ["pre law students", "", {}],
+		["cs or business majors", "", {major:["Computer Science"]}],
+		["not business majors in BK", "", {college:["Berkeley College"]}],
+		["everyone but the pre-meds in BK", "", {college:["Berkeley College"]}],
+		["Ana business", "Ana", {}],
+		["named Business", "Business", {}],
+	]) {
+		const result = naturalSearch(input);
+		assert.equal(result.text, text, input);
+		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), expandMajors(filters), input);
+	}
+});
+
+test("SF and NYC mean one city in one state, and LA is Louisiana", () => {
+	for(const [input, field, value] of [
+		["from LA", "address_state", "LA"], ["from la", "address_state", "LA"], ["from los angeles", "city", "Los Angeles"], ["in SF", "city_state", "San Francisco, CA"],
+		["from NYC", "city_state", "New York, NY"], ["NYC", "city_state", "New York, NY"],
+		["from la jolla", "city", "La Jolla"], ["from LA state", "address_state", "LA"], ["LA", "initials", "LA"],
+	]) {
+		const [mark] = naturalSearch(input).marks;
+		assert.equal(mark.field, field, input);
+		assert.equal(mark.value, value, input);
+	}
+});
+
+test("typos of trusted words are fixed once, and typing one again keeps it", () => {
+	for(const [input, fixed] of [
+		["Girls in berekely", "Girls in berkeley"],
+		["Peopel in BK", "People in BK"],
+		["cmptr sci majors", "computer sci majors"],
+		["people studying cogntive science", "people studying cognitive science"],
+		["people with a yalemogi", "people with a yalemoji"],
+		["from Untied States", "from United States"],
+		["septmeber birthdays", "september birthdays"],
+		["psycology", "psychology"],
+	]) {
+		const before = naturalSearch(input);
+		assert.equal(fixTypos(input), fixed);
+		assert.deepEqual(naturalSearch(fixed).tags, before.tags, input);
+		assert.equal(fixTypos(input), input, "again: " + input);
+	}
+	assert.equal(naturalSearch("in berekely").tags[0].value, "Berekely");
+	// Shortened words aren't typos, and other words and names are never touched.
+	for(const input of ["com sci majors", "eng majors", "kinda cs majors", "sorta", "paramount", "Jordon Franklyn", "Colleen", "Ana Mayor", "Marc Chin"]) {
+		assert.equal(fixTypos(input), input);
+	}
+});
+
+test("unknown words are names at the start or with a sign of a name, and ignored otherwise", () => {
+	for(const [input, text, filters] of [
+		["like", "like", {}],
+		["ana silva in BK", "ana silva", {college:["Berkeley College"]}],
+		["show me ana", "ana", {}],
+		["who is ana", "ana", {}],
+		["i am looking for ana silva", "ana silva", {}],
+		["is there anyone named luke", "luke", {}],
+		["BK ana", "ana", {college:["Berkeley College"]}],
+		["people kinda studying cs", "", {major:["Computer Science"]}],
+		["people studying like cs or econ majors", "", {major:["Computer Science","Economics"]}],
+		["cs majors in BK paramount", "", {major:["Computer Science"],college:["Berkeley College"]}],
+		["cs majors who enjoy hiking", "", {major:["Computer Science"]}],
+		["not really studying cs", "", {exclude_major:["Computer Science"]}],
+		["cs majors in BK Ana", "Ana", {major:["Computer Science"],college:["Berkeley College"]}],
+		["cs majors in BK named like", "like", {major:["Computer Science"],college:["Berkeley College"]}],
+		["cs majors in BK called by ana", "ana", {major:["Computer Science"],college:["Berkeley College"]}],
+		["someone in BK whose name is ana", "ana", {college:["Berkeley College"]}],
+		["someone in BK referred to as ana", "ana", {college:["Berkeley College"]}],
+		["someone in BK who goes by ana", "ana", {college:["Berkeley College"]}],
+		["everyone in BK but ana", "", {college:["Berkeley College"],exclude_name:["ana"]}],
+		["ana or bob", "", {name:["ana","bob"]}],
+		["ana, bob, sam", "", {name:["ana","bob","sam"]}],
+	]) {
+		const result = naturalSearch(input);
+		assert.equal(result.text, text, input);
+		assert.deepEqual(JSON.parse(JSON.stringify(addTags({}, result.tags))), expandMajors(filters), input);
+	}
 });

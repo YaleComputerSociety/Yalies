@@ -885,6 +885,23 @@ test("city matching tolerates misspellings within a state and inverts the whole 
 	assert.deepEqual(rest.map(p => p.netid).sort(), ["rank95", "tie-viewer"]);
 });
 
+test("a city alone matches in any state, but never the street or a longer name", async () => {
+	const netid = ["rank91", "rank92", "rank93", "rank94", "rank95", "tie-viewer"];
+	const addresses = { rank91: "12 Oak St\nAustin, TX 78701-1234", rank92: "9 Austin Ave\nDallas, TX 75201",
+		rank93: "Austin, MN", rank94: "1 Main St\nSaint Louis, MO 63101", rank95: "New York, NY 10001" };
+	for(const [id, address] of Object.entries(addresses)) {
+		await routerSql.query("UPDATE person SET address = $address::text, address_state = substring($address::text from ', ([A-Z]{2})') WHERE netid = $id",
+			{ bind: { address, id } });
+	}
+	const search = async (city, exclude_filters) => (await people({ filters: { netid, ...(city && { city }) }, exclude_filters }))
+		.map(p => p.netid).sort();
+	assert.deepEqual(await search(["Austin"]), ["rank91", "rank93"]);
+	assert.deepEqual(await search(["Dalas", "St. Louis"]), ["rank92", "rank94"]);
+	assert.deepEqual(await search(["York"]), []);
+	assert.deepEqual(await search(null, { city: ["Austin"] }), ["rank92", "rank94", "rank95", "tie-viewer"]);
+	await routerSql.query("UPDATE person SET address = NULL, address_state = NULL WHERE netid LIKE 'rank%'");
+});
+
 test("name and initials alternatives are unioned within directory filters", async () => {
 	const netid = ["rank91", "rank95", "tie-viewer"];
 	for(const filter of [{ name: ["Proximity", "Viewer Account"] }, { initials: ["PR", "V.A."] }]) {
@@ -893,4 +910,25 @@ test("name and initials alternatives are unioned within directory filters", asyn
 		const restricted = await people({ filters: { netid, ...filter, college: ["Branford College"] } });
 		assert.deepEqual(restricted.map(p => p.netid).sort(), ["rank91", "rank95"]);
 	}
+});
+
+test("first and last name lists search only that part of the name", async () => {
+	const netid = ["ben1", "ben2", "al1", "al2", "al3", "al4", "jl1", "jl2"];
+	const search = async (searchMode, body) => (await people({ searchMode, ...body, filters: { netid, ...body.filters } }))
+		.map(person => person.netid).sort();
+	assert.deepEqual(await search("first_name", { filters: { name: ["Al", "Ben"] } }), ["al1", "al3", "ben1", "ben2"]);
+	assert.deepEqual(await search("last_name", { filters: { name: ["Al", "Liu"] } }), ["al2", "al4", "jl1"]);
+	// Exclusions keep people without a preferred name.
+	assert.deepEqual(await search("first_name", { exclude_filters: { name: ["Al"] } }), ["al2", "al4", "ben1", "ben2", "jl1", "jl2"]);
+	// Beside a first-name search, an excluded name still means any part.
+	assert.deepEqual(await search("first_name", { query: "Jennifer", exclude_filters: { name: ["Liu"] } }), ["jl2"]);
+});
+
+test("an email filter finds that person whatever the stored case", async () => {
+	await PersonModel.update({ email: "Prox.Zulu@yale.edu" }, { where: { netid: "rank91" } });
+	const email = ["prox.zulu@yale.edu"];
+	assert.deepEqual((await people({ filters: { email } })).map(p => p.netid), ["rank91"]);
+	assert.deepEqual(await people({ filters: { email: ["zulu@yale.edu"] } }), []);
+	const rest = await people({ filters: { netid: ["rank91", "rank95"] }, exclude_filters: { email } });
+	assert.deepEqual(rest.map(p => p.netid), ["rank95"]);
 });

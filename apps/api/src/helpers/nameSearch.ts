@@ -3,6 +3,9 @@ import { searchProximity, type SearchPerson } from "./searchProximity.js";
 
 const NAME_FIELDS = ["first_name", "preferred_name", "last_name"] as const;
 
+const PLACE_ABBREVIATIONS = [["st", "saint"], ["ft", "fort"], ["mt", "mount"], ["n", "north"], ["s", "south"], ["e", "east"], ["w", "west"],
+	["spgs", "springs"], ["bch", "beach"], ["hts", "heights"]];
+
 // Shared by startup and integration tests. Double Metaphone is used only after
 // accent folding, and only for ASCII words; other scripts retain literal/typo matching.
 export const NAME_SEARCH_SETUP_SQL = `
@@ -25,6 +28,21 @@ export const NAME_SEARCH_SETUP_SQL = `
 			'phonetics', yalies_name_phonetics(word)
 		)), '[]'::jsonb)
 		FROM regexp_split_to_table(yalies_normalize_name($1), ' ') AS word WHERE word <> '';
+	$$ LANGUAGE SQL STABLE PARALLEL SAFE;
+	-- City names compare without postal codes, and with abbreviations spelled out.
+	CREATE OR REPLACE FUNCTION yalies_normalize_city(text) RETURNS text AS $$
+		SELECT btrim(${PLACE_ABBREVIATIONS.reduce((sql, [short, long]) => `replace(${sql}, ' ${short} ', ' ${long} ')`,
+		"' ' || regexp_replace(yalies_normalize_name($1), '[^ ]*[0-9][^ ]*', '', 'g') || ' '")});
+	$$ LANGUAGE SQL STABLE PARALLEL SAFE;
+	-- Compare each part of an address, leaving out the street on its first line.
+	CREATE OR REPLACE FUNCTION yalies_city_match(text, text) RETURNS boolean AS $$
+		SELECT EXISTS (
+			SELECT 1 FROM regexp_split_to_table(regexp_replace(btrim($1), '^[^' || chr(10) || ']*' || chr(10), ''), '[,' || chr(10) || ']') AS part,
+				LATERAL (SELECT yalies_normalize_city(part) AS place, yalies_normalize_city($2) AS city) AS names
+			WHERE city <> '' AND (place IN (city, city || ' city') 
+				-- A typo keeps the number of words, so Hollywood is not West Hollywood.
+				OR similarity(place, city) > 0.6 AND cardinality(string_to_array(place, ' ')) = cardinality(string_to_array(city, ' ')))
+		);
 	$$ LANGUAGE SQL STABLE PARALLEL SAFE;
 `;
 

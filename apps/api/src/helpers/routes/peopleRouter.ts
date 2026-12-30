@@ -13,7 +13,7 @@ import { Op, QueryTypes, Sequelize, WhereOptions, type Order, type OrderItem } f
 import CAS from "../cas.js";
 import { findNameSearchIds, buildInitialsSearch, normalizeInitials, type NameSearchCandidate } from "../nameSearch.js";
 import { searchProximity, type SearchPerson } from "../searchProximity.js";
-import { buildExcludedFiltersWhere, buildLocationIncludesWhere, parseExcludedFilters, validateCities, type ExcludedFilters } from "../filterExclusions.js";
+import { buildExcludedFiltersWhere, buildLocationIncludesWhere, parseExcludedFilters, validateCities, validateCityNames, type ExcludedFilters } from "../filterExclusions.js";
 
 import { CARD_SEARCH_RANK, getYaleMojiAvatar, withYaleMojiAvatars, YALEMOJI_SEARCH_RANK } from "../yalemojiAvatar.js";
 
@@ -73,9 +73,9 @@ export function invalidateSearchCache(netid: string) {
 }
 
 type SearchMode = "default" | "full_name" | "first_name" | "last_name" | "initials";
-type SyntheticFilterField = "name" | "initials" | "city_state" | "is_saved" | "saved_list" | "birthday" | "birth_date" | "has_yalemoji" | "suggested";
+type SyntheticFilterField = "name" | "initials" | "city" | "city_state" | "is_saved" | "saved_list" | "birthday" | "birth_date" | "has_yalemoji" | "suggested";
 
-const SYNTHETIC_FILTER_FIELDS = new Set<SyntheticFilterField>(["name", "initials", "city_state", "is_saved", "saved_list", "birthday", "birth_date", "has_yalemoji", "suggested"]);
+const SYNTHETIC_FILTER_FIELDS = new Set<SyntheticFilterField>(["name", "initials", "city", "city_state", "is_saved", "saved_list", "birthday", "birth_date", "has_yalemoji", "suggested"]);
 const BIRTHDAY_FILTER_DAYS: Record<string, number> = {
 	today: 0,
 	next_3_days: 3,
@@ -168,6 +168,12 @@ function getFilterValues(filters: Record<string, unknown>, field: string): strin
 	return (Array.isArray(value) ? value : [value])
 		.map((v) => String(v))
 		.filter(Boolean);
+}
+
+// A first- or last-name search looks only at that part of the name.
+function namePartWhere(mode: "first_name" | "last_name", query: string): WhereOptions<DirectoryPerson> {
+	const match = { [Op.iLike]: `%${query}%` };
+	return mode === "last_name" ? { last_name: match } : { [Op.or]: [{ first_name: match }, { preferred_name: match }] };
 }
 
 function andWhere(where: WhereOptions<DirectoryPerson>, condition: WhereOptions<DirectoryPerson>): WhereOptions<DirectoryPerson> {
@@ -358,6 +364,7 @@ export default class PeopleRouter {
 		let excludedFilters: ExcludedFilters;
 		try {
 			validateCities(filtersRaw.city_state);
+			validateCityNames(filtersRaw.city);
 			excludedFilters = parseExcludedFilters(req.body.exclude_filters);
 			const names = filtersRaw.name;
 			const initials = filtersRaw.initials;
@@ -459,6 +466,9 @@ export default class PeopleRouter {
 					...where,
 					year: { [Op.in]: years },
 				};
+			} else if(field === "email") {
+				const emails = getFilterValues(filtersRaw, field).map(value => value.trim().toLowerCase());
+				where = andWhere(where, Sequelize.where(Sequelize.fn("LOWER", Sequelize.col("email")), { [Op.in]: emails }));
 			} else if(Array.isArray(filtersRaw[field])) {
 				where = {
 					...where,
@@ -483,18 +493,8 @@ export default class PeopleRouter {
 		let searchOrder: OrderItem[] | null = null;
 
 		if(query) {
-			if(searchMode === "first_name") {
-				where = andWhere(where, {
-					[Op.or]: [
-						{ first_name: { [Op.iLike]: `%${query}%` } },
-						{ preferred_name: { [Op.iLike]: `%${query}%` } },
-					],
-				});
-				searchOrder = getSearchOrder(query);
-			} else if(searchMode === "last_name") {
-				where = andWhere(where, {
-					last_name: { [Op.iLike]: `%${query}%` },
-				});
+			if(searchMode === "first_name" || searchMode === "last_name") {
+				where = andWhere(where, namePartWhere(searchMode, query));
 				searchOrder = getSearchOrder(query);
 			} else if(searchMode === "initials") {
 				const initials = normalizeInitials(query);
@@ -579,7 +579,18 @@ export default class PeopleRouter {
 			for(const [terms, exclude] of [[filtersRaw.name, false], [excludedFilters.name, true]] as const) {
 				if(!terms) continue;
 				const ids = new Set<number>();
+				// The mode describes the names searched for. It reaches exclusions
+				// only when they are the only names, as in "not last name Chen".
+				const part = (searchMode === "first_name" || searchMode === "last_name")
+					&& (!exclude || !(query || filtersRaw.name)) ? searchMode : null;
 				for(const term of new Set<string>(terms)) {
+					if(part) {
+						const rows = await DirectoryPerson.findAll({
+							where: andWhere(where, namePartWhere(part, term.trim())), attributes: ["id"], raw: true,
+						});
+						for(const row of rows) ids.add(row.id);
+						continue;
+					}
 					const matches = await findNameSearchIds(DirectoryPerson.sequelize!, term, async (condition, attributes) =>
 						await DirectoryPerson.findAll({
 							where: andWhere(where, condition), attributes, raw: true,
