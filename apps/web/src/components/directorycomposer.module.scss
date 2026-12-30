@@ -57,7 +57,7 @@
 		color: var(--accent);
 		strong { color: var(--color-text); font-weight: inherit; }
 		i { font-style: normal; }
-		[data-term] { padding-left: 1.45em; }
+		[data-term] { padding-left: 1.45em; font-weight: 500; }
 		// Strike the term itself, not its icon or words such as "not in".
 		&[data-excluded] [data-term] {
 			background: linear-gradient(var(--accent), var(--accent)) left 48% / 100% 2px no-repeat content-box;
@@ -108,9 +108,20 @@
 	.hint { animation: appear .32s ease-out; }
 	.tool svg { transition: transform .25s cubic-bezier(.22, 1, .36, 1); }
 	.drawer { transition: grid-template-rows .25s cubic-bezier(.22, 1, .36, 1), visibility .25s; }
-	.editor span[data-enter][data-excluded] [data-term] { animation: strike .2s .15s ease-out backwards; }
+	// A recognized term takes on its color and opens a gap that its icon slides into.
+	.editor span[data-enter] {
+		animation: tint .5s var(--delay) ease-out backwards;
+		[data-term] { animation: open .5s var(--delay) cubic-bezier(.22, 1, .36, 1) backwards; }
+		&[data-excluded] [data-term] {
+			animation: open .5s var(--delay) cubic-bezier(.22, 1, .36, 1) backwards, strike .25s calc(var(--delay) + .3s) ease-out backwards;
+		}
+	}
+	.icon[data-enter] { animation: slide .5s calc(var(--delay) + .12s) cubic-bezier(.22, 1, .36, 1) backwards; }
 }
 @keyframes appear { from { opacity: 0; transform: translateY(3px); } }
+@keyframes tint { from { color: var(--color-text); } }
+@keyframes open { from { padding-left: 0; font-weight: 400; } }
+@keyframes slide { from { opacity: 0; transform: translate(.9em, -50%); } }
 @keyframes strike { from { background-size: 0 2px; } }
 @keyframes fade { from { opacity: 0; } }
 @media (max-width: 540px) {

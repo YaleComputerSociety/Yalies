@@ -121,12 +121,17 @@ function decorate(box: HTMLElement, text: string, marks: Phrase[]) {
 	const previous = new Set(Array.from(box.querySelectorAll("span"), span => span.dataset.key));
 	const fragment = document.createDocumentFragment();
 	let cursor = 0;
+	let entering = 0;
 	for(const mark of marks) {
 		if(mark.from > cursor) fragment.append(text.slice(cursor, mark.from));
 		const span = document.createElement("span");
+		span.style.setProperty("--delay", entering * 70 + "ms");
 		span.dataset.field = mark.field;
 		span.dataset.key = [mark.field, mark.excluded, mark.field === "name" ? "" : mark.value].join(":");
-		if(!previous.has(span.dataset.key)) span.dataset.enter = "";
+		if(!previous.has(span.dataset.key)) {
+			span.dataset.enter = "";
+			entering++;
+		}
 		if(mark.excluded) span.dataset.excluded = "";
 		span.style.setProperty("--accent", accent(mark));
 		span.title = filterLabel(mark);
@@ -237,13 +242,24 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 				if(!rect || !button) return;
 				button.style.left = rect.left - origin.left + "px";
 				button.style.top = rect.top - origin.top + rect.height / 2 + "px";
+				button.style.setProperty("--delay", (span as HTMLElement).style.getPropertyValue("--delay"));
+				button.toggleAttribute("data-enter", span.hasAttribute("data-enter"));
 			});
 		};
 		place();
+		// New terms open a gap for their icons, which moves everything after them.
+		const started = performance.now();
+		let frame = 0;
+		const follow = () => {
+			place();
+			if(performance.now() - started < 1200) frame = requestAnimationFrame(follow);
+		};
+		if(box.querySelector("[data-enter]")) frame = requestAnimationFrame(follow);
 		const resize = new ResizeObserver(place);
 		resize.observe(box);
 		document.fonts.addEventListener("loadingdone", place);
 		return () => {
+			cancelAnimationFrame(frame);
 			resize.disconnect();
 			document.fonts.removeEventListener("loadingdone", place);
 		};
@@ -329,7 +345,13 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 					{...{ enterKeyHint: "search" }}
 					onCompositionStart={() => { composing.current = true; }}
 					onCompositionEnd={() => { composing.current = false; edit(); }}
-					onBlur={() => setSettled(value)}
+					onBlur={() => {
+						setSettled(value);
+						// Safari keeps the caret here, and keeps typing here, until the selection goes too.
+						// Leaving the window doesn't count: the box is still focused on return.
+						const selection = window.getSelection();
+						if(document.activeElement !== input.current && input.current?.contains(selection?.anchorNode ?? null)) selection?.removeAllRanges();
+					}}
 					onKeyDown={event => {
 						if(composing.current || event.nativeEvent.isComposing) return;
 						if(event.key === "Enter") {

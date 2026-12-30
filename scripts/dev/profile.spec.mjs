@@ -355,6 +355,7 @@ test("a saved card view preference still shows the grid", async ({ page }) => {
 });
 
 test("Composer decorates original text and card filters keep the clicked person first", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const college = "Berkeley College";
   const major = "Computer Science";
   // A search for a subject sends every major that includes it.
@@ -565,7 +566,7 @@ test("the search sits in the desktop navbar and folds its options on phones @saf
     await expect(composer.getByRole("button", { name: /^(Try|Clear)/ })).toHaveCount(0);
     // Examples come from the viewer's own profile. Reduced motion holds one still.
     const example = await input.locator("xpath=preceding-sibling::span").textContent();
-    expect(example).toMatch(/Alex|Lee|AL|History/);
+    expect(example).toMatch(/Alex|Lee|AL|History|Franklin|Yalemoji/);
     await input.focus();
     await page.keyboard.press("Tab");
     await expect(input).toHaveText(example);
@@ -578,6 +579,10 @@ test("the search sits in the desktop navbar and folds its options on phones @saf
     await input.fill("People in Berkeley");
     await input.press("Enter");
     await expect(input).not.toBeFocused();
+    // Safari can blur the box but leave the caret and typing in it.
+    await page.keyboard.type("zz");
+    expect(await input.evaluate(box => box.contains(getSelection().anchorNode))).toBe(false);
+    await expect(input).toHaveText("People in Berkeley");
     await page.locator("[data-filter-icon]").click();
     await page.getByRole("dialog", { name: "Edit filter" }).getByRole("button", { name: "Remove" }).click();
     await expect(input).toHaveText("People");

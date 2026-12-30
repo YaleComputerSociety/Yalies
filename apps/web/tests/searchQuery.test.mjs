@@ -571,7 +571,7 @@ test("example searches use only what is known about the viewer", () => {
 	const person = { first_name: "Alex", last_name: "Rivera", college: "Berkeley College", year: 2029, major: "Computer Science",
 		address: "Dallas, TX", address_state: "TX", address_country: "United States", birth_month: 1, birth_day: 2 };
 	const examples = Array.from(searchExamples(person, Infinity, now));
-	for(const expected of ["People with the last name Rivera", "People with the initials AR", "Sophomores in Berkeley", "People from Dallas, TX",
+	for(const expected of ["People with the last name Rivera", "People with the initials AR", "Sophomores in Berkeley", "People from Dallas, TX", "People not in Franklin", "People with a Yalemoji",
 		"People majoring in Computer Science with a birthday in January", "Birthdays between Dec 30 and Jan 5"]) assert.ok(examples.includes(expected), expected);
 	assert.ok(Array.from(searchExamples(person, 30, now)).every(text => text.length <= 30));
 	assert.ok(Array.from(searchExamples({ ...person, address: "London", address_state: null, address_country: "United Kingdom" }, Infinity, now))
@@ -580,6 +580,7 @@ test("example searches use only what is known about the viewer", () => {
 	assert.deepEqual(Array.from(searchExamples({}, Infinity, now)), []);
 	for(const last_name of ["Berkeley", "Texas", "May", "De La Cruz", "Major", "O’Neil"]) {
 		for(const text of searchExamples({ first_name: "Li", last_name }, Infinity, now)) {
+			if(/Franklin|Yalemoji/.test(text)) continue;
 			const { text: name, tags } = naturalSearch(text, now);
 			assert.ok(["Li", last_name, "L" + last_name[0]].includes(name) && !tags.length, text);
 		}

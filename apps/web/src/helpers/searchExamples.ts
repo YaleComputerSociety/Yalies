@@ -3,6 +3,9 @@ import { COLLEGE_SHORT_NAMES, formatCardMajor } from "./cardLabels";
 import { majorsFor } from "./majorTopics";
 import { hometownTag, naturalSearch, type NameMode, type SearchField } from "./naturalSearch";
 
+// Always in the mix, to show that filters can be negated and that YaleMojis are searchable.
+const general = ["People not in Franklin", "People with a Yalemoji"];
+
 type Parsed = ReturnType<typeof naturalSearch>;
 type Fact = { words: string; found: (parsed: Parsed) => boolean };
 
@@ -100,6 +103,7 @@ export function searchExamples(person: Person, maxLength = Infinity, now = new D
 		const filters = parsed.tags.length + Number(!!parsed.text);
 		return !parsed.issue && !parsed.fixes.length && filters === used.length && used.every(fact => fact.found(parsed)) ? [text] : [];
 	});
+	if(examples.length) examples.push(...general.filter(text => text.length <= maxLength));
 	for(let i = examples.length - 1; i > 0; i--) {
 		const j = Math.floor(Math.random() * (i + 1));
 		[examples[i], examples[j]] = [examples[j], examples[i]];
