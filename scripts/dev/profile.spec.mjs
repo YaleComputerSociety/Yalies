@@ -355,6 +355,7 @@ test("a saved card view preference still shows the grid", async ({ page }) => {
 });
 
 test("Composer decorates original text and card filters keep the clicked person first", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const college = "Berkeley College";
   const major = "Computer Science";
   // A search for a subject sends every major that includes it.
@@ -541,11 +542,18 @@ test("the search sits in the desktop navbar and folds its options on phones @saf
     const closed = await height();
     const hint = composer.getByText("K", { exact: true });
     await expect(hint).toHaveCount(desktop ? 1 : 0);
+    const searchIcon = composer.locator("[data-search-hint]");
+    await expect(searchIcon).toHaveCount(desktop ? 0 : 1);
+    if (!desktop) {
+      await expect(input).not.toBeFocused();
+      await searchIcon.click();
+      await expect(input).toBeFocused();
+      await input.blur();
+    }
     const add = composer.getByRole("button", { name: "Add all to list" });
     const options = composer.getByRole("button", { name: "Directory options" });
     await expect(add).toHaveCount(0);
     await expect(options).toHaveCount(0);
-    if (!desktop) await expect(input).not.toBeFocused();
     if (desktop) {
       await expect(input).toBeFocused();
       await input.blur();
@@ -556,16 +564,25 @@ test("the search sits in the desktop navbar and folds its options on phones @saf
 
     // An empty box offers only the shortcut, and Tab accepts the example.
     await expect(composer.getByRole("button", { name: /^(Try|Clear)/ })).toHaveCount(0);
+    // Examples come from the viewer's own profile. Reduced motion holds one still.
+    const example = await input.locator("xpath=preceding-sibling::span").textContent();
+    expect(example).toMatch(/Alex|Lee|AL|History|Franklin|Yalemoji/);
     await input.focus();
     await page.keyboard.press("Tab");
-    await expect(input).toHaveText("People in Berkeley");
+    await expect(input).toHaveText(example);
     await expect(input).toBeFocused();
     await expect(hint).toHaveCount(0);
+    await expect(searchIcon).toHaveCount(0);
     expect(await height()).toBeCloseTo(closed, 0);
 
     // The filter popup must open above the sticky navbar.
+    await input.fill("People in Berkeley");
     await input.press("Enter");
     await expect(input).not.toBeFocused();
+    // Safari can blur the box but leave the caret and typing in it.
+    await page.keyboard.type("zz");
+    expect(await input.evaluate(box => box.contains(getSelection().anchorNode))).toBe(false);
+    await expect(input).toHaveText("People in Berkeley");
     await page.locator("[data-filter-icon]").click();
     await page.getByRole("dialog", { name: "Edit filter" }).getByRole("button", { name: "Remove" }).click();
     await expect(input).toHaveText("People");

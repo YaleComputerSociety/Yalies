@@ -13,6 +13,7 @@ import { Op, QueryTypes, Sequelize, WhereOptions, type Order, type OrderItem } f
 import CAS from "../cas.js";
 import { findNameSearchIds, buildInitialsSearch, normalizeInitials, type NameSearchCandidate } from "../nameSearch.js";
 import { searchProximity, type SearchPerson } from "../searchProximity.js";
+import { birthDateWhere } from "../birthDates.js";
 import { buildExcludedFiltersWhere, buildLocationIncludesWhere, parseExcludedFilters, validateCities, validateCityNames, type ExcludedFilters } from "../filterExclusions.js";
 
 import { CARD_SEARCH_RANK, getYaleMojiAvatar, withYaleMojiAvatars, YALEMOJI_SEARCH_RANK } from "../yalemojiAvatar.js";
@@ -201,23 +202,10 @@ function buildBirthdayWhere(values: string[]): WhereOptions<DirectoryPerson> | n
 	};
 }
 
-// Values are "M" for a whole month or "M-D" for an exact date; any match counts
+// Any matching month, date or range counts.
 function buildBirthDateWhere(values: string[]): WhereOptions<DirectoryPerson> | null {
-	const conditions = values.flatMap((value) => {
-		const match = /^(\d{1,2})(?:-(\d{1,2}))?$/.exec(value);
-		if(!match) return [];
-		const month = Number(match[1]);
-		const day = match[2] ? Number(match[2]) : null;
-		if(month < 1 || month > 12) return [];
-		if(day === null) return [{ birth_month: month }];
-		if(day < 1 || day > 31) return [];
-		return [{ birth_month: month, birth_day: day }];
-	});
-	if(conditions.length === 0) return null;
-
-	return {
-		[Op.or]: conditions,
-	};
+	const conditions = values.map(birthDateWhere).filter(condition => condition !== null);
+	return conditions.length ? { [Op.or]: conditions } : null;
 }
 
 function pruneCache() {

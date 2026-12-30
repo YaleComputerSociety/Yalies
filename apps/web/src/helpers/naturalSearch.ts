@@ -54,7 +54,7 @@ monthNames.forEach((name, i) => {
 
 const ignored = /^(?:girls?|boys?|guys?|gals?|ladies|men|women|males?|females?|male|female|woman|man|nonbinary|gender|non-binary|dudes?|feminine|masculine|gendered)$/i;
 const negative = /^(?:not|no|without|except|excluding|exclude|besides|neither|isn't|aren't|don't|doesn't|outside|minus)$/;
-const filler = /^(?:show|give|list|find|search|yale|undergrads?|undergraduates?|for|please|me|all|the|who|which|whose|that|are|is|am|there|i|a|an|in|at|from|of|and|or|nor|with|people|anyone|anybody|everyone|everybody|else|somebody|someone|students?|yalies|init|home|hometown|country|state|named|called|names?|first|last|initials?|intials?|study|studies|studying|majors?|majoring|class|college|graduating|graduated|born|on|birthdays?|bdays?|b-day|have|has|having|but|also|residential|lives?|living|do|does|want|to|see|my|this|year|years|graduation|by|e-?mails?|please|can|you|looking|go|goes|s|only|interested|currently|taking)$/;
+const filler = /^(?:between|show|give|list|find|search|yale|undergrads?|undergraduates?|for|please|me|all|the|who|which|whose|that|are|is|am|there|i|a|an|in|at|from|of|and|or|nor|with|people|anyone|anybody|everyone|everybody|else|somebody|someone|students?|yalies|init|home|hometown|country|state|named|called|names?|first|last|initials?|intials?|study|studies|studying|majors?|majoring|class|college|graduating|graduated|born|on|birthdays?|bdays?|b-day|have|has|having|but|also|residential|lives?|living|do|does|want|to|see|my|this|year|years|graduation|by|e-?mails?|please|can|you|looking|go|goes|s|only|interested|currently|taking)$/;
 const everyone = /^(?:everyone|everybody|anyone|anybody|all)$/;
 const yaleEmail = /^[^@]+@(?:[a-z0-9-]+\.)*yale\.edu$/;
 const nameCue = /^(?:named|called|names?)$/;
@@ -109,6 +109,29 @@ export type NameMode = "full_name" | "first_name" | "last_name" | "initials";
 
 function birthday(month: number, day?: number) {
 	return day ? month + "-" + day : String(month);
+}
+
+const daysIn = (month: number) => new Date(2000, month, 0).getDate();
+const monthDay = `(?:(${Array.from(months.keys()).join("|")})(?: (\\d{1,2})(?:st|nd|rd|th)?)?|(\\d{1,2})/(\\d{1,2}))`;
+// "between jan 1 and jan 11", "jan 1-11", "dec 20 to jan 5", "1/1 - 1/11", "jan-mar"
+const dateRange = new RegExp(`^(between )?(?:the )?${monthDay} ?(-|–|—|to|through|thru|until|till|and) ?(?:${monthDay}|(\\d{1,2})(?:st|nd|rd|th)?)(?=[ ,]|$)`);
+
+// Reads a range from the start of the phrase. Ranges may cross the new year.
+function birthdayRange(phrase: string) {
+	const match = dateRange.exec(phrase);
+	if(!match) return;
+	const [, between, name, day, month, monthsDay, joint, endName, endDay, endMonth, endMonthsDay, dayOnly] = match;
+	// "jan 1 and jan 11" is two dates.
+	if(joint === "and" && !between) return;
+	const from = { month: months.get(name) ?? Number(month), day: Number(day ?? monthsDay ?? 1) };
+	const to = { month: dayOnly ? from.month : months.get(endName) ?? Number(endMonth), day: 0 };
+	to.day = Number(dayOnly ?? endDay ?? endMonthsDay ?? daysIn(to.month));
+	if(dayOnly && !day && !monthsDay) return;
+	if([from, to].some(date => date.month < 1 || date.month > 12 || date.day < 1 || date.day > daysIn(date.month))) return;
+	if(from.month === to.month && from.day > to.day) [from.day, to.day] = [to.day, from.day];
+	const value = from.month !== to.month || from.day !== to.day
+		? birthday(from.month, from.day) + ".." + birthday(to.month, to.day) : birthday(from.month, from.day);
+	return { tag: { field: "birth_date", value } as SearchTag, size: match[0].split(" ").length };
 }
 
 const localityWord = new RegExp("^[\\p{L}][\\p{L}\\p{M}.’'-]*$", "u");
@@ -255,7 +278,7 @@ export function naturalSearch(input: string, now = new Date()) {
 	const endsPlace = (index: number, opened = false) => {
 		const { raw, lower } = tokens[index];
 		const breaks = comma(index) || !localityWord.test(raw) || filler.test(lower) || ignored.test(lower) || negative.test(lower)
-			|| lower === "exclude" || lower === "other" || majorCue.test(lower) || majorSuffix.test(lower) || initialsCue.test(lower)
+			|| lower === "exclude" || lower === "other" || lower === "between" || majorCue.test(lower) || majorSuffix.test(lower) || initialsCue.test(lower)
 			|| nameCue.test(lower);
 		// "North Branford" is a city although Branford is a college.
 		return breaks || !opened && (colleges.has(lower) || classes.has(lower.replace(/s$/, "")) || months.has(lower)
@@ -460,7 +483,8 @@ export function naturalSearch(input: string, now = new Date()) {
 		let tag: SearchTag | undefined;
 		let size = Math.min(7, tokens.length - i);
 		const soft = softMajorAt(i);
-		const place = placeAt(i);
+		const range = birthdayRange(tokens.slice(i, i + 9).map((t, j) => (j ? comma(i + j) ? ", " : " " : "") + t.lower).join(""));
+		const place = range ?? placeAt(i);
 		if(place) ({ tag, size } = place);
 		for(; !tag && size > 0; size--) {
 			// "studying english lit" is one phrase, not English and a name.
@@ -649,6 +673,10 @@ function filterPhrase(field: SearchField, value: string, excluded = false) {
 	case "address_country": return prefix + "from " + value;
 	case "year": return prefix + "class of " + value;
 	case "birth_date": {
+		if(value.includes("..")) {
+			const dates = value.split("..").map(date => date.split("-").map(Number));
+			return prefix + "birthdays between " + dates.map(([month, day]) => monthNames[month - 1] + " " + day).join(" and ");
+		}
 		const [month, day] = value.split("-");
 		return prefix + monthNames[Number(month) - 1] + (day ? " " + day : "") + " birthdays";
 	}

@@ -3,16 +3,19 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { COLLEGE_SHIELDS } from "@/consts";
 import { COLLEGE_ABBREVIATIONS } from "@/helpers/cardLabels";
+import { searchExamples } from "@/helpers/searchExamples";
+import { getProfile } from "@/hooks/useProfileCache";
 import { carryPhrases, committedPhrases, editAnnotation, naturalSearch, replacePhrase, type Annotation, type Phrase } from "@/helpers/naturalSearch";
 import { createPortal } from "react-dom";
 import { US_STATES } from "yalies-shared";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faHouse, faCakeCandles, faGraduationCap, faBookmark, faUsers, faIdCard, faEnvelope, faUser } from "@fortawesome/free-solid-svg-icons";
+import { faHouse, faCakeCandles, faGraduationCap, faBookmark, faUsers, faIdCard, faEnvelope } from "@fortawesome/free-solid-svg-icons";
 import MajorIcon, { majorColor } from "./MajorIcon";
 import { usePopoverPosition } from "@/hooks/usePopoverPosition";
 import styles from "./directorycomposer.module.scss";
 
-const examples = ["People in Berkeley", "People with a Yalemoji",
+// Shown only to someone who isn't in the directory. Everyone else sees searches about themselves.
+const generalExamples = ["People in Berkeley", "People with a Yalemoji",
 	"People not in Franklin", "September birthdays", "No Feb or Mar birthdays", "CS majors in BK"];
 // Accent swatches from the bundled college shields, with darker gold for contrast.
 const colors: Record<string, string> = {
@@ -73,18 +76,26 @@ function filterLabel({ field, value }: Annotation) {
 	if(value === "true") return labels[field];
 	if(field === "address_state") value = US_STATES[value] ?? value;
 	if(field === "birth_date") {
-		const [month, day] = value.split("-").map(Number);
-		value = new Date(2000, month - 1, day || 1).toLocaleDateString("en-US", { month: "long", day: day ? "numeric" : undefined });
+		value = value.split("..").map(date => {
+			const [month, day] = date.split("-").map(Number);
+			return new Date(2000, month - 1, day || 1).toLocaleDateString("en-US", { month: "long", day: day ? "numeric" : undefined });
+		}).join(" to ");
 	}
 	return labels[field] + " “" + value + "”";
 }
 
 function FilterIcon({ mark }: { mark: Annotation }) {
-	if(mark.field === "initials") return <b aria-hidden="true">AA</b>;
+	if(mark.field === "name" || mark.field === "initials") {
+		return <svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" strokeWidth="2.6"
+			strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+			{mark.field === "name" ? <><circle cx="12" cy="7" r="4.7" /><path d="M3 21.7a9 7.2 0 0 1 18 0Z" /></>
+				: <><circle cx="10.2" cy="10.2" r="7.7" /><path d="m16 16 6 6" /></>}
+		</svg>;
+	}
 	if(mark.field === "has_yalemoji") return <i aria-hidden="true" className={styles.yalemoji} />;
 	if(mark.field === "major") return <MajorIcon major={mark.value} />;
 	if(mark.field === "college") return <img alt="" src={COLLEGE_SHIELDS[COLLEGE_ABBREVIATIONS[mark.value]]} />;
-	const icon = { name: faUser, city: faHouse, city_state: faHouse, address_state: faHouse, address_country: faHouse, year: faGraduationCap,
+	const icon = { city: faHouse, city_state: faHouse, address_state: faHouse, address_country: faHouse, year: faGraduationCap,
 		birth_date: faCakeCandles, is_saved: faBookmark, suggested: faUsers,
 		netid: faIdCard, upi: faIdCard, email: faEnvelope }[mark.field];
 	return <FontAwesomeIcon icon={icon} />;
@@ -110,12 +121,17 @@ function decorate(box: HTMLElement, text: string, marks: Phrase[]) {
 	const previous = new Set(Array.from(box.querySelectorAll("span"), span => span.dataset.key));
 	const fragment = document.createDocumentFragment();
 	let cursor = 0;
+	let entering = 0;
 	for(const mark of marks) {
 		if(mark.from > cursor) fragment.append(text.slice(cursor, mark.from));
 		const span = document.createElement("span");
+		span.style.setProperty("--delay", entering * 70 + "ms");
 		span.dataset.field = mark.field;
 		span.dataset.key = [mark.field, mark.excluded, mark.field === "name" ? "" : mark.value].join(":");
-		if(!previous.has(span.dataset.key)) span.dataset.enter = "";
+		if(!previous.has(span.dataset.key)) {
+			span.dataset.enter = "";
+			entering++;
+		}
 		if(mark.excluded) span.dataset.excluded = "";
 		span.style.setProperty("--accent", accent(mark));
 		span.title = filterLabel(mark);
@@ -181,7 +197,21 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 	const drawerId = useId();
 	const [expanded, setExpanded] = useState(false);
 	const composing = useRef(false);
-	const [example, setExample] = useState(0);
+	// Empty until the profile loads, so a general example never flashes first.
+	const [examples, setExamples] = useState<string[]>([]);
+	const [index, setIndex] = useState(0);
+	const example = examples[index % examples.length];
+	useEffect(() => {
+		let current = true;
+		void getProfile().then(profile => {
+			if(!current || !input.current) return;
+			const { clientWidth } = input.current;
+			const fits = Math.floor(clientWidth / (parseFloat(getComputedStyle(input.current).fontSize) * .5));
+			const personal = profile?.person ? searchExamples(profile.person, fits) : [];
+			setExamples(personal.length ? personal : generalExamples);
+		});
+		return () => { current = false; };
+	}, []);
 	const [shortcutKey, setShortcutKey] = useState("");
 	useEffect(() => setShortcutKey(/Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘" : "Ctrl"), []);
 	// Start ready to type. Phones hide the navbar box, so their keyboard stays closed.
@@ -212,20 +242,31 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 				if(!rect || !button) return;
 				button.style.left = rect.left - origin.left + "px";
 				button.style.top = rect.top - origin.top + rect.height / 2 + "px";
+				button.style.setProperty("--delay", (span as HTMLElement).style.getPropertyValue("--delay"));
+				button.toggleAttribute("data-enter", span.hasAttribute("data-enter"));
 			});
 		};
 		place();
+		// New terms open a gap for their icons, which moves everything after them.
+		const started = performance.now();
+		let frame = 0;
+		const follow = () => {
+			place();
+			if(performance.now() - started < 1200) frame = requestAnimationFrame(follow);
+		};
+		if(box.querySelector("[data-enter]")) frame = requestAnimationFrame(follow);
 		const resize = new ResizeObserver(place);
 		resize.observe(box);
 		document.fonts.addEventListener("loadingdone", place);
 		return () => {
+			cancelAnimationFrame(frame);
 			resize.disconnect();
 			document.fonts.removeEventListener("loadingdone", place);
 		};
 	}, [value, marks]);
 	useEffect(() => {
 		if(value || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-		const timer = setInterval(() => setExample(i => (i + 1) % examples.length), 3500);
+		const timer = setInterval(() => setIndex(i => i + 1), 3500);
 		return () => clearInterval(timer);
 	}, [value]);
 	useEffect(() => {
@@ -263,7 +304,8 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 		change(text);
 		input.current?.focus();
 		requestAnimationFrame(() => {
-			if(input.current) window.getSelection()?.collapse(input.current, input.current.childNodes.length);
+			// Moving the caret would refocus the box if a search already released it.
+			if(input.current && document.activeElement === input.current) window.getSelection()?.collapse(input.current, input.current.childNodes.length);
 		});
 	}
 	function apply() {
@@ -294,7 +336,7 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 		role="search" aria-busy={busy}>
 		<div className={styles.line}>
 			<div className={styles.body}>
-				{!value && <span aria-hidden="true" key={example} className={styles.hint}>{examples[example]}</span>}
+				{!value && example && <span aria-hidden="true" key={example} className={styles.hint}>{example}</span>}
 				<div className={styles.editor} ref={input}
 					role="searchbox" aria-label="Search Yalies"
 					aria-keyshortcuts="Control+K Meta+K" contentEditable="plaintext-only" spellCheck={false}
@@ -303,15 +345,21 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 					{...{ enterKeyHint: "search" }}
 					onCompositionStart={() => { composing.current = true; }}
 					onCompositionEnd={() => { composing.current = false; edit(); }}
-					onBlur={() => setSettled(value)}
+					onBlur={() => {
+						setSettled(value);
+						// Safari keeps the caret here, and keeps typing here, until the selection goes too.
+						// Leaving the window doesn't count: the box is still focused on return.
+						const selection = window.getSelection();
+						if(document.activeElement !== input.current && input.current?.contains(selection?.anchorNode ?? null)) selection?.removeAllRanges();
+					}}
 					onKeyDown={event => {
 						if(composing.current || event.nativeEvent.isComposing) return;
 						if(event.key === "Enter") {
 							event.preventDefault();
 							apply();
-						} else if(event.key === "Tab" && !event.shiftKey && !value) {
+						} else if(event.key === "Tab" && !event.shiftKey && !value && example) {
 							event.preventDefault();
-							insert(examples[example]);
+							insert(example);
 						}
 					}} />
 				{marks.map(mark => <button type="button" key={mark.start} data-filter-icon=""
@@ -347,6 +395,10 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 			</div>
 			{inNavbar && !value && shortcutKey && <span className={styles.shortcut} aria-hidden="true">
 				<kbd>{shortcutKey}</kbd><kbd>K</kbd>
+			</span>}
+			{!inNavbar && !value && <span className={styles.tool} data-search-hint="" aria-hidden="true"
+				onClick={() => input.current?.focus()}>
+				<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></svg>
 			</span>}
 			{value && <button type="button" className={styles.tool} aria-label="Clear search" onClick={() => {
 				submit("");
