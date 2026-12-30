@@ -541,7 +541,14 @@ test("the search sits in the desktop navbar and folds its options on phones @saf
     const closed = await height();
     const hint = composer.getByText("K", { exact: true });
     await expect(hint).toHaveCount(desktop ? 1 : 0);
+    const add = composer.getByRole("button", { name: "Add all to list" });
+    const options = composer.getByRole("button", { name: "Directory options" });
+    await expect(add).toHaveCount(0);
+    await expect(options).toHaveCount(0);
+    if (!desktop) await expect(input).not.toBeFocused();
     if (desktop) {
+      await expect(input).toBeFocused();
+      await input.blur();
       expect((await input.locator("../..").boundingBox()).width).toBeCloseTo(1280 * 0.288 + 56, 0);
       await page.keyboard.press("ControlOrMeta+k");
       await expect(input).toBeFocused();
@@ -558,15 +565,19 @@ test("the search sits in the desktop navbar and folds its options on phones @saf
 
     // The filter popup must open above the sticky navbar.
     await input.press("Enter");
+    await expect(input).not.toBeFocused();
     await page.locator("[data-filter-icon]").click();
     await page.getByRole("dialog", { name: "Edit filter" }).getByRole("button", { name: "Remove" }).click();
     await expect(input).toHaveText("People");
+    await expect(input).not.toBeFocused();
+    await input.focus();
     await page.keyboard.type("Alex");
     await composer.getByRole("button", { name: "Clear search" }).click();
     await expect(input).toHaveText("");
+    await expect(add).toHaveCount(0);
 
-    const add = composer.getByRole("button", { name: "Add all to list" });
-    const options = composer.getByRole("button", { name: "Directory options" });
+    await input.fill("Alex");
+    await input.press("Enter");
     if (desktop) {
       await expect(options).toHaveCount(0);
       await expect(add).toBeVisible();

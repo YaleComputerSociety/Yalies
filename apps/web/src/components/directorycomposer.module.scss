@@ -266,9 +266,7 @@
 	line-height: 1;
 	pointer-events: none;
 	user-select: none;
-	transition: opacity .16s ease;
 	kbd { font: inherit; }
-	.line:focus-within & { opacity: 0; }
 	@media not ((hover: hover) and (pointer: fine)) { display: none; }
 }
 // While a search runs, the colors of its terms travel around the box's border.

@@ -349,7 +349,9 @@ export default function HomePage() {
 	useEffect(() => {
 		if(!isAuthenticated || isUnauthenticated) return;
 		const pending = takeLoginSearch();
-		if(pending) runSearch(pending);
+		if(!pending) return;
+		runSearch(pending);
+		(document.activeElement as HTMLElement | null)?.blur();
 	}, [isAuthenticated, isUnauthenticated, runSearch]);
 
 	if(isUnauthenticated) {
@@ -364,7 +366,8 @@ export default function HomePage() {
 	const filtersAreDefault = filtersAreDefaultBrowse(filters);
 	const activeListMatches = listMatches?.request === listMatchRequest ? listMatches : null;
 	const canAdd = searchboxText === prompt && activeListMatches && activeListMatches.count <= MAX_FILTER_LIST_MATCHES;
-	const addAllToList = <AddAllToListButton key={listMatchRequest} netids={canAdd ? activeListMatches.netids : null} />;
+	// Offered once a search has narrowed the directory.
+	const addAllToList = listMatchRequest && <AddAllToListButton key={listMatchRequest} netids={canAdd ? activeListMatches.netids : null} />;
 
 	const visibleBirthdays = viewerMissingYaleMoji
 		? birthdayPeople.filter(person => person.yalemoji?.png_url || person.yalemoji_background_url)
