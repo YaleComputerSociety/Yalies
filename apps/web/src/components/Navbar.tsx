@@ -35,15 +35,13 @@ export default function Navbar({
 	const pathname = usePathname();
 	const directoryActive = pathname === "/";
 	const savedActive = pathname === "/saved";
-	const useCompactTopNav = !middleContent;
-	const topNavClassName = useCompactTopNav ? `${styles.navbar_top} ${styles.navbar_top_compact}` : styles.navbar_top;
 
 	useEffect(() => setMenuOpen(false), [pathname]);
 
 	const showFeelingLucky = false;
 	return (
 		<nav id={styles.navbar}>
-			<div className={topNavClassName}>
+			<div className={styles.navbar_top}>
 				<div className={styles.logo_wrapper}>
 					<Link href="/" id={styles.logo} className={logoFont.className} onClick={onLogoClick}>
 						<Image width={46} height={46} src="/logo.svg" alt="Yalies logo" />

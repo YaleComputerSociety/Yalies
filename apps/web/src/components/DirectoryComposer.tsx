@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { COLLEGE_SHIELDS } from "@/consts";
 import { COLLEGE_ABBREVIATIONS } from "@/helpers/cardLabels";
 import { carryPhrases, committedPhrases, editAnnotation, naturalSearch, replacePhrase, type Annotation, type Phrase } from "@/helpers/naturalSearch";
 import { createPortal } from "react-dom";
 import { US_STATES } from "yalies-shared";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faHouse, faCakeCandles, faGraduationCap, faBookmark, faUsers, faIdCard, faEnvelope } from "@fortawesome/free-solid-svg-icons";
+import { faHouse, faCakeCandles, faGraduationCap, faBookmark, faUsers, faIdCard, faEnvelope, faUser } from "@fortawesome/free-solid-svg-icons";
 import MajorIcon, { majorColor } from "./MajorIcon";
 import { usePopoverPosition } from "@/hooks/usePopoverPosition";
 import styles from "./directorycomposer.module.scss";
@@ -20,6 +20,47 @@ const colors: Record<string, string> = {
 	GH: "#01549c", JE: "#00a47a", MC: "#ed1b2e", MY: "#00549d", PC: "#cba500",
 	SM: "#009e6d", SY: "#00538d", TC: "#545861", TD: "#ed1b2e",
 };
+
+const accents: Partial<Record<Annotation["field"], string>> = {
+	city: "var(--major-green)", city_state: "var(--major-green)",
+	address_state: "var(--major-green)", address_country: "var(--major-green)",
+	birth_date: "var(--major-brain)", year: "var(--major-gold)",
+};
+function accent({ field, value }: Annotation) {
+	if(field === "major") return majorColor(value);
+	return (field === "college" ? colors[COLLEGE_ABBREVIATIONS[value]] : accents[field]) ?? "var(--color-primary-light)";
+}
+
+// Splits the outline, as percentages of its length, by each term's share of the
+// recognized characters. Short steps blend each color into the next.
+function outlineSections(marks: Phrase[]) {
+	const terms = marks.map(mark => ({ color: accent(mark), size: mark.to - mark.from }));
+	// One color needs a faint side, or its movement would not show.
+	if(terms.length < 2) {
+		const color = terms[0]?.color ?? "var(--search-blue)";
+		terms.splice(0, 1, { color, size: 1 }, { color: `color-mix(in oklab, ${color} 20%, var(--color-border))`, size: 1 });
+	}
+	const total = terms.reduce((sum, term) => sum + term.size, 0);
+	const solid: { color: string; start: number; length: number }[] = [];
+	const blends: typeof solid = [];
+	const steps = Math.ceil(60 / terms.length);
+	let start = 0;
+	terms.forEach(({ color, size }, i) => {
+		const next = terms[(i + 1) % terms.length];
+		const length = size / total * 100;
+		const blend = Math.min(length, next.size / total * 100, 16) / 2;
+		solid.push({ color, start, length });
+		for(let step = 0; step < steps; step++) {
+			blends.push({
+				color: `color-mix(in oklab, ${next.color} ${(step + .5) / steps * 100}%, ${color})`,
+				start: start + length - blend + step * 2 * blend / steps, length: 2 * blend / steps,
+			});
+		}
+		start += length;
+	});
+	// Draw the blends last, over the solid sections.
+	return [...solid, ...blends];
+}
 
 const labels = {
 	college: "college", major: "major", year: "class year", address_country: "home country",
@@ -39,11 +80,11 @@ function filterLabel({ field, value }: Annotation) {
 }
 
 function FilterIcon({ mark }: { mark: Annotation }) {
-	if(mark.field === "name" || mark.field === "initials") return <b aria-hidden="true">{mark.field === "name" ? "Aa" : "AA"}</b>;
+	if(mark.field === "initials") return <b aria-hidden="true">AA</b>;
 	if(mark.field === "has_yalemoji") return <i aria-hidden="true" className={styles.yalemoji} />;
 	if(mark.field === "major") return <MajorIcon major={mark.value} />;
 	if(mark.field === "college") return <img alt="" src={COLLEGE_SHIELDS[COLLEGE_ABBREVIATIONS[mark.value]]} />;
-	const icon = { city: faHouse, city_state: faHouse, address_state: faHouse, address_country: faHouse, year: faGraduationCap,
+	const icon = { name: faUser, city: faHouse, city_state: faHouse, address_state: faHouse, address_country: faHouse, year: faGraduationCap,
 		birth_date: faCakeCandles, is_saved: faBookmark, suggested: faUsers,
 		netid: faIdCard, upi: faIdCard, email: faEnvelope }[mark.field];
 	return <FontAwesomeIcon icon={icon} />;
@@ -76,9 +117,7 @@ function decorate(box: HTMLElement, text: string, marks: Phrase[]) {
 		span.dataset.key = [mark.field, mark.excluded, mark.field === "name" ? "" : mark.value].join(":");
 		if(!previous.has(span.dataset.key)) span.dataset.enter = "";
 		if(mark.excluded) span.dataset.excluded = "";
-		const code = mark.field === "college" ? COLLEGE_ABBREVIATIONS[mark.value] : null;
-		if(code) span.style.setProperty("--accent", colors[code]);
-		if(mark.field === "major") span.style.setProperty("--accent", majorColor(mark.value));
+		span.style.setProperty("--accent", accent(mark));
 		span.title = filterLabel(mark);
 		const qualifier = (start: number, end: number) => {
 			if(start >= end) return;
@@ -146,11 +185,11 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 	const [focused, setFocused] = useState(false);
 	const [shortcutKey, setShortcutKey] = useState("");
 	useEffect(() => setShortcutKey(/Mac|iPhone|iPad|iPod/.test(navigator.platform) ? "⌘" : "Ctrl"), []);
-	// Keep the search line mounted until it finishes fading out.
+	// Keep the moving outline mounted until its colors finish fading out.
 	const [progress, setProgress] = useState(busy);
 	useEffect(() => {
 		if(busy) { setProgress(true); return; }
-		const timer = setTimeout(() => setProgress(false), 550);
+		const timer = setTimeout(() => setProgress(false), 900);
 		return () => clearTimeout(timer);
 	}, [busy]);
 	useLayoutEffect(() => {
@@ -169,7 +208,6 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 				if(!rect || !button) return;
 				button.style.left = rect.left - origin.left + "px";
 				button.style.top = rect.top - origin.top + rect.height / 2 + "px";
-				button.style.color = getComputedStyle(span).getPropertyValue("--accent");
 			});
 		};
 		place();
@@ -245,7 +283,9 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 		input.current?.focus();
 	}
 	const changed = active && draft !== value.slice(active.from, active.to);
-	return <div className={`${styles.composer} ${inNavbar ? styles.in_navbar : ""}`} role="search" aria-busy={busy}>
+	const sections = useMemo(() => outlineSections(marks), [marks]);
+	return <div className={`${styles.composer} ${inNavbar ? styles.in_navbar : ""}`}
+		role="search" aria-busy={busy}>
 		<div className={styles.line}>
 			<div className={styles.body}>
 				{!value && <span aria-hidden="true" key={example} className={styles.hint}>{examples[example]}</span>}
@@ -269,7 +309,7 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 						}
 					}} />
 				{marks.map(mark => <button type="button" key={mark.start} data-filter-icon=""
-					className={styles.icon} aria-label={"Edit " + filterLabel(mark)} aria-expanded={active === mark}
+					className={styles.icon} style={{ color: accent(mark) }} aria-label={"Edit " + filterLabel(mark)} aria-expanded={active === mark}
 					onClick={event => {
 						trigger.current = event.currentTarget;
 						setDraft(value.slice(mark.from, mark.to));
@@ -279,7 +319,7 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 				{active && createPortal(<div ref={popup} tabIndex={-1} role="dialog" aria-label="Edit filter"
 					className={styles.popup} style={position}>
 					<header>
-						<span style={{ color: trigger.current?.style.color }}><FilterIcon mark={active} /></span>
+						<span style={{ color: accent(active) }}><FilterIcon mark={active} /></span>
 						<p>{active.excluded ? "Excluding " : "Searching for "}{filterLabel(active)}</p>
 					</header>
 					<input aria-label="Filter phrase" value={draft} autoComplete="off"
@@ -302,25 +342,24 @@ export default function DirectoryComposer({ inNavbar, value, submitted, change, 
 			{inNavbar && !value && shortcutKey && <span className={styles.shortcut} aria-hidden="true">
 				<kbd>{shortcutKey}</kbd><kbd>K</kbd>
 			</span>}
-			<button type="button" className={styles.tool} data-filled={!!value || undefined}
-				aria-label={value ? "Clear search" : `Try “${examples[example]}”`} onClick={() => {
-					if(value) {
-						submit("");
-						input.current?.focus();
-					} else insert(examples[example]);
-				}}>
-				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-			</button>
+			{value && <button type="button" className={styles.tool} aria-label="Clear search" onClick={() => {
+				submit("");
+				input.current?.focus();
+			}}>
+				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>
+			</button>}
 			{!inNavbar && <button type="button" className={styles.tool} aria-label="Directory options"
 				aria-expanded={expanded} aria-controls={drawerId} onClick={() => setExpanded(!expanded)}>
 				<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
 			</button>}
-			{inNavbar && (busy || progress) && <div className={styles.progress} aria-hidden="true">
-				<div data-done={!busy || undefined} />
-			</div>}
+			{(busy || progress) && <svg className={styles.outline} data-done={!busy || undefined} aria-hidden="true">
+				{sections.map(({ color, start, length }, i) => <rect key={i} pathLength={100} style={{
+					stroke: color, strokeDasharray: `${length + .2}px ${99.8 - length}px`, "--start": `${start}px`,
+				} as CSSProperties} />)}
+			</svg>}
 		</div>
 		{issue && <p className={styles.issue} role="status">{issue}</p>}
-		<div id={drawerId} className={styles.drawer} data-open={inNavbar || expanded || undefined}>
+		<div id={drawerId} className={styles.drawer} data-open={expanded || undefined}>
 			<div className={styles.options}>
 				{addAll}
 				{children}

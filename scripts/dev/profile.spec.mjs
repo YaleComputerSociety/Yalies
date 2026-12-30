@@ -501,6 +501,28 @@ for (const control of ["Clear search", "Remove"]) {
   });
 }
 
+test("a long card name starts at the top and wraps around the save button @safari", async ({ page }) => {
+  const person = { ...student, netid: "demo2", first_name: "Maximiliana Josephine", last_name: "Vandenberg-Castellanos Whitmore" };
+  await intercept(page, profileResponses, (route, path) =>
+    path === API.people ? route.fulfill({ json: [person] }) : route.abort());
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(web);
+    const name = page.getByRole("heading", { level: 3 }).getByRole("button").last();
+    await expect(name).toBeVisible();
+    const { lines, save } = await name.evaluate(element => {
+      const box = rect => ({ top: rect.top, right: rect.right, bottom: rect.bottom });
+      const button = element.closest("h3").parentElement.previousElementSibling;
+      return { lines: Array.from(element.getClientRects(), box), save: { left: button.getBoundingClientRect().left, ...box(button.getBoundingClientRect()) } };
+    });
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines[0].top).toBeLessThan(save.top + 8);
+    for (const line of lines) if (line.top < save.bottom) expect(line.right).toBeLessThanOrEqual(save.left);
+    await name.press("Enter");
+    await expect(page.getByRole("heading", { level: 2, name: "Maximiliana" })).toBeVisible();
+  }
+});
+
 test("the search sits in the desktop navbar and folds its options on phones @safari", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await intercept(page, profileResponses, (route, path) =>
@@ -520,12 +542,15 @@ test("the search sits in the desktop navbar and folds its options on phones @saf
     const hint = composer.getByText("K", { exact: true });
     await expect(hint).toHaveCount(desktop ? 1 : 0);
     if (desktop) {
-      expect((await composer.boundingBox()).width).toBeCloseTo(1280 * 0.288 + 56, 0);
+      expect((await input.locator("../..").boundingBox()).width).toBeCloseTo(1280 * 0.288 + 56, 0);
       await page.keyboard.press("ControlOrMeta+k");
       await expect(input).toBeFocused();
     }
 
-    await composer.getByRole("button", { name: "Try “People in Berkeley”" }).click();
+    // An empty box offers only the shortcut, and Tab accepts the example.
+    await expect(composer.getByRole("button", { name: /^(Try|Clear)/ })).toHaveCount(0);
+    await input.focus();
+    await page.keyboard.press("Tab");
     await expect(input).toHaveText("People in Berkeley");
     await expect(input).toBeFocused();
     await expect(hint).toHaveCount(0);
@@ -545,6 +570,9 @@ test("the search sits in the desktop navbar and folds its options on phones @saf
     if (desktop) {
       await expect(options).toHaveCount(0);
       await expect(add).toBeVisible();
+      const [box, button] = [await input.boundingBox(), await add.boundingBox()];
+      expect(button.x).toBeGreaterThan(box.x + box.width);
+      expect(Math.abs(button.y + button.height / 2 - box.y - box.height / 2)).toBeLessThan(2);
       continue;
     }
     expect(closed).toBeLessThan(60);
