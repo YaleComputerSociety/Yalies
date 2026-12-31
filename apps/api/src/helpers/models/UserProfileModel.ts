@@ -5,6 +5,7 @@ import { UserProfile } from "yalies-shared";
 export default class UserProfileModel extends Model {
 	declare netid: string;
 	declare show_yalemoji: boolean;
+	declare tether_declined_at: Date | null;
 	declare description: string;
 	declare interests: string[];
 	declare linkedin_url: string;
@@ -16,6 +17,7 @@ export default class UserProfileModel extends Model {
 		UserProfileModel.init({
 			netid: { type: DataTypes.STRING, primaryKey: true, allowNull: false },
 			show_yalemoji: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+			tether_declined_at: { type: DataTypes.DATE },
 			description: { type: DataTypes.TEXT },
 			interests: { type: DataTypes.ARRAY(DataTypes.STRING) },
 			linkedin_url: { type: DataTypes.STRING },
@@ -29,6 +31,7 @@ export default class UserProfileModel extends Model {
 		});
 	}
 
+	// Shared with every viewer. Leave tether_declined_at to the owner's full profile.
 	toSanitizedObject(): UserProfile {
 		return {
 			netid: this.netid,

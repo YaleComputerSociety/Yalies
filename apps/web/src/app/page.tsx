@@ -4,16 +4,18 @@ import { splitFilterSelections } from "@/helpers/filterSelection";
 import Notifications from "@/components/Notifications";
 import { fixTypos, naturalSearch, promptForCard, addTags, type SearchTag, type NameMode } from "@/helpers/naturalSearch";
 import PeopleGrid, { CardFilterContext } from "@/components/PeopleGrid";
-import { useEffect, useState, useCallback, useRef, useMemo } from "react";
+import { useEffect, useLayoutEffect, useState, useCallback, useRef, useMemo } from "react";
 import { Person, API, MAX_FILTER_LIST_MATCHES, YALE_COLLEGE } from "yalies-shared";
 import { NavbarContent, useSession } from "@/components/NavigationShell";
 import AddAllToListButton from "@/components/AddAllToListButton";
 import Splash, { takeLoginSearch } from "@/components/Splash";
 import DirectoryComposer from "@/components/DirectoryComposer";
 import BirthdaySection from "@/components/BirthdaySection";
+import { useTetherInvitation } from "@/components/TetherInvitation";
+import CourseTableIcon, { COURSETABLE_COLOR } from "@/components/CourseTableIcon";
 import PersonModal from "@/components/PersonModal";
 import MobileLoadingOverlay from "@/components/MobileLoadingOverlay";
-import { getHomeCache, setHomeCache, invalidateHomeCache, takeFriendsSearch } from "@/hooks/useHomeCache";
+import { getHomeCache, setHomeCache, invalidateHomeCache } from "@/hooks/useHomeCache";
 import { appendPeopleBatch, orderByPhoto, prepareResults } from "@/helpers/yalemojiOrdering";
 
 const PAGE_SIZE = 20;
@@ -41,6 +43,8 @@ function filtersAreDefaultBrowse(filters: Record<string, string[]> | null) {
 function mergeResults(previous: Person[], batch: Person[]) {
 	return previous.length ? orderByPhoto(appendPeopleBatch(previous, batch)) : batch;
 }
+
+const RATE_LIMITED = "Too many requests right now. Try again in a minute.";
 
 export default function HomePage() {
 	const { isAuthenticated, setAuthenticated, viewerMissingYaleMoji } = useSession();
@@ -75,6 +79,31 @@ export default function HomePage() {
 	const searchRequestVersion = useRef(0);
 	const birthdayRequestVersion = useRef(0);
 	const previousViewerMissingYaleMoji = useRef(viewerMissingYaleMoji);
+
+	// Keep the connections popup back until the first results are on the page.
+	const { invite, hold } = useTetherInvitation();
+	const [loaded, setLoaded] = useState(!!homeCache);
+	useEffect(() => { if(isCompact !== null && !isSearching) setLoaded(true); }, [isCompact, isSearching]);
+	useLayoutEffect(() => {
+		hold(!loaded);
+		return () => hold(false);
+	}, [hold, loaded]);
+
+	// A friend search asks to connect once. Reruns on returning to the tab stay quiet.
+	const askToConnect = useRef(false);
+	const [friendsUnread, setFriendsUnread] = useState(false);
+	const friendsFailed = async (denied: boolean, requestVersion: number) => {
+		setPeople([]);
+		setHasReachedEnd(true);
+		setIsSearching(false);
+		setFriendsUnread(true);
+		const ask = askToConnect.current;
+		askToConnect.current = false;
+		const outcome = await invite(denied, ask);
+		if(requestVersion !== searchRequestVersion.current) return;
+		if(outcome === "approved") setSearchError("CourseTable is still connecting. Try again in a moment.");
+		if(outcome === "connected" || outcome === "failed") setSearchError("CourseTable friends are unavailable right now.");
+	};
 
 	const listMatchRequest = useMemo(() => {
 		const hasSelectedFilter = Object.entries(filters ?? {}).some(([field, values]) =>
@@ -165,7 +194,7 @@ export default function HomePage() {
 			if(e instanceof DOMException && e.name === "AbortError") return;
 			if(requestVersion !== searchRequestVersion.current) return;
 			console.error(e);
-			if(friends) { setPeople([]); setHasReachedEnd(true); }
+			if(friends) { void friendsFailed(false, requestVersion); return; }
 			setSearchError("Failed to connect to the server. Please try again.");
 			setIsSearching(false);
 			return;
@@ -178,13 +207,13 @@ export default function HomePage() {
 			return;
 		}
 		if(!response.ok) {
-			if(friends) {
-				setPeople([]);
-				setHasReachedEnd(true);
+			if(response.status === 429) {
+				if(friends) { setPeople([]); setHasReachedEnd(true); setFriendsUnread(true); askToConnect.current = false; }
+				setSearchError(RATE_LIMITED);
 				setIsSearching(false);
-				setSearchError(response.status === 403 ? "CourseTable friends access is disabled." : "CourseTable friends are unavailable right now.");
 				return;
 			}
+			if(friends && response.status !== 401) { void friendsFailed(response.status === 403, requestVersion); return; }
 			if(response.status === 401) {
 				setAuthenticated(false);
 				setUnauthenticated(true);
@@ -354,11 +383,13 @@ export default function HomePage() {
 		setCurrentPage(0);
 		setBrowseSeed(getRandomBrowseSeed());
 		setSearchError(null);
+		setFriendsUnread(false);
+		askToConnect.current = true;
 	}, []);
 
 	useEffect(() => {
 		if(!isAuthenticated || isUnauthenticated) return;
-		const pending = takeFriendsSearch() ? "my CourseTable friends" : takeLoginSearch();
+		const pending = takeLoginSearch();
 		if(!pending) return;
 		runSearch(pending);
 		(document.activeElement as HTMLElement | null)?.blur();
@@ -373,7 +404,11 @@ export default function HomePage() {
 				searchRequestVersion.current++;
 				setPeople([]);
 				setIsSearching(true);
-			} else runSearch(prompt);
+			} else {
+				const asked = askToConnect.current;
+				runSearch(prompt);
+				askToConnect.current = asked;
+			}
 		};
 		document.addEventListener("visibilitychange", refresh);
 		return () => document.removeEventListener("visibilitychange", refresh);
@@ -429,8 +464,8 @@ export default function HomePage() {
 			<Notifications />
 			{isCompact && composer}
 			{searchError && (
-				<div style={{ textAlign: "center", padding: "20px", color: "#dc3545" }}>
-					{searchError} {friendsOnly && <a href={TETHER_URL} rel="noreferrer">Manage connections</a>}
+				<div style={{ textAlign: "center", padding: "20px", color: friendsOnly ? "var(--color-text-secondary)" : "#dc3545" }}>
+					{searchError} {friendsOnly && searchError !== RATE_LIMITED && <a href={TETHER_URL} rel="noreferrer">Manage connections</a>}
 				</div>
 			)}
 			<CardFilterContext.Provider value={filterFromCard}>
@@ -439,12 +474,14 @@ export default function HomePage() {
 					hasHiddenPeople={hasHiddenBirthdays}
 				/>}
 				<PeopleGrid
-					emptyMessage={friendsOnly ? (searchError ? "" : "No visible CourseTable friends match this search.") : undefined}
+					emptyMessage={friendsOnly ? (friendsUnread ? "" : "No visible CourseTable friends match this search.") : undefined}
 					key={friendsOnly ? "friends" : pinned?.netid ?? "directory"}
 					people={visiblePeople}
 					loadMoreFunction={getPeople}
 					hasReachedEnd={hasReachedEnd}
 					isSearching={isSearching}
+					sectionIcon={friendsOnly ? <CourseTableIcon /> : undefined}
+					sectionColor={friendsOnly ? COURSETABLE_COLOR : undefined}
 					sectionTitle={friendsOnly ? (people.length ? "CourseTable friends" : undefined) : pinned ? "Similar people" : suggested ? "People you might know" : browsing ? "Across Yale" : undefined}
 				/>
 			</CardFilterContext.Provider>

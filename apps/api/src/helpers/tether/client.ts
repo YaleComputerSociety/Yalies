@@ -12,7 +12,7 @@ export const pendingClubPermissions = {
 };
 
 export type Friend = { netId: string; name: string | null };
-export type Access = "available" | "disabled" | "revoked" | "unavailable";
+export type Access = "available" | "disabled" | "revoked" | "limited" | "unavailable";
 export type ReadResult<T> = { status: "available"; data: T } | { status: Exclude<Access, "available"> };
 
 // Internal boundary for the forthcoming ecosystem SDK, not a wire protocol.

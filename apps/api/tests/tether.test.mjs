@@ -205,6 +205,12 @@ test("every read checks current Tether decisions including background access, re
 	}
 	assert.deepEqual(await friendsFor({ friends: async () => ({ status: "revoked" }) }, "ab12"), { status: "revoked" });
 	assert.deepEqual(await friendsFor({ friends: async () => ({ status: "available", data: { friends: [] } }) }, "ab12"), { status: "available", data: [] });
+	const { friends } = reader;
+	reader.friends = async () => ({ status: "limited" });
+	const limited = await search({});
+	reader.friends = friends;
+	assert.equal(limited.status, 429);
+	assert.equal(limited.headers.get("retry-after"), "60");
 	outage = true;
 	assert.equal((await search({})).status, 503);
 	outage = false;
@@ -224,4 +230,17 @@ test("provider requires registration, signed subject, path, app, audience and cu
 	assert.equal((await call({}, "?a=1")).status, 401);
 	assert.equal((await call({}, "", generateKeyPairSync("ed25519").privateKey)).status, 401);
 	assert.deepEqual(await (await call({})).json(), { year: 2029 });
+});
+
+test("the site can read a rate limit, and preflights do not count toward it", async () => {
+	const headers = { origin: "http://localhost:3000" };
+	const preflight = () => request("/v3/tether/status", { method: "OPTIONS", headers: { ...headers, "access-control-request-method": "GET" } });
+	for(let i = 0; i < 125; i++) assert.equal((await preflight()).status, 204);
+	let res;
+	// Twice the limit, in case the minute turns over partway.
+	for(let i = 0; i < 245 && res?.status !== 429; i++) res = await request("/v3/tether/status", { headers });
+	assert.equal(res.status, 429);
+	assert.equal(res.headers.get("access-control-allow-origin"), headers.origin);
+	assert.equal(res.headers.get("access-control-allow-credentials"), "true");
+	assert.equal((await preflight()).status, 204);
 });

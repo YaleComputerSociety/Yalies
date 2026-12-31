@@ -14,6 +14,13 @@ export function mountTether(app: express.Express, db: Sequelize, session: Reques
 	const config = configuration();
 	const counts = new Map<string, number>();
 	let minute = 0;
+	// Before the limits, so the site can read a 429 instead of seeing a failed connection.
+	if(config && process.env.PREVIEW_READ_ONLY !== "true") {
+		app.use(["/v3/tether/status", "/v3/tether/friends"], (req, res, next) => {
+			if(req.headers.origin && req.headers.origin !== config.frontend) return res.sendStatus(403);
+			next();
+		}, cors({ origin: config.frontend, credentials: true }));
+	}
 	app.use(paths, (req, res, next) => {
 		res.set({ "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" });
 		if(!config || process.env.PREVIEW_READ_ONLY === "true" || req.method === "HEAD") return res.sendStatus(404);
@@ -22,7 +29,7 @@ export function mountTether(app: express.Express, db: Sequelize, session: Reques
 		if(now !== minute) { counts.clear(); minute = now; }
 		const bucket = req.ip + ":" + req.path.split("/")[1].slice(0, 32);
 		const count = (counts.get(bucket) || 0) + 1;
-		if(count > 120 || counts.size >= 20000) return res.sendStatus(429);
+		if(count > 120 || counts.size >= 20000) return res.set("Retry-After", "60").sendStatus(429);
 		counts.set(bucket, count);
 		next();
 	}, limitConcurrentRequests(12));
@@ -30,10 +37,6 @@ export function mountTether(app: express.Express, db: Sequelize, session: Reques
 	if(config && process.env.PREVIEW_READ_ONLY !== "true") {
 		app.use("/api/tether", provider());
 		app.use("/v3/tether", identity(db, config, session));
-		app.use(["/v3/tether/status", "/v3/tether/friends"], (req, res, next) => {
-			if(req.headers.origin && req.headers.origin !== config.frontend) return res.sendStatus(403);
-			next();
-		}, cors({ origin: config.frontend, credentials: true }));
 		if(!reader && process.env.TETHER_API_KEY) {
 			const live = createReader(db, config.origin, process.env.TETHER_API_KEY);
 			reader = live;

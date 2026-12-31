@@ -80,6 +80,8 @@ export type DirectoryVisibility = { major: boolean; location: boolean };
 export type UserProfile = {
 	// Only returned with the owner's full profile.
 	directory_visibility?: DirectoryVisibility;
+	// Absent when Tether is off or unreadable, so its popup never opens on a guess.
+	tether?: { connected: boolean; declined: boolean };
 	netid: string;
 	show_yalemoji?: boolean;
 	description?: string;

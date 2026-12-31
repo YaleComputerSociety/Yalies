@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { usePathname } from "next/navigation";
 import Navbar, { type NavbarProps } from "./Navbar";
 import ProfileSetupProvider from "./ProfileSetupProvider";
+import TetherInvitationProvider from "./TetherInvitation";
 import Topbar from "./Topbar";
 import { getProfile } from "@/hooks/useProfileCache";
 import { subscribeYaleMojiMissing } from "@/hooks/yalemojiCache";
@@ -75,12 +76,14 @@ export default function NavigationShell({ children }: { children: React.ReactNod
 	return (
 		<SessionContext.Provider value={session}>
 			<NavbarContentContext.Provider value={register}>
-				<ProfileSetupProvider isAuthenticated={isAuthenticated}>
-					{showNavbar && <Topbar>
-						<Navbar {...navbarProps} isAuthenticated={isAuthenticated} />
-					</Topbar>}
-					{children}
-				</ProfileSetupProvider>
+				<TetherInvitationProvider isAuthenticated={showNavbar && isAuthenticated}>
+					<ProfileSetupProvider isAuthenticated={isAuthenticated}>
+						{showNavbar && <Topbar>
+							<Navbar {...navbarProps} isAuthenticated={isAuthenticated} />
+						</Topbar>}
+						{children}
+					</ProfileSetupProvider>
+				</TetherInvitationProvider>
 			</NavbarContentContext.Provider>
 		</SessionContext.Provider>
 	);

@@ -147,6 +147,23 @@ test("one worker collects at a time, 20 students a page, and a 429 pauses it", a
 	assert.equal(await reader.sync(0), false);
 });
 
+test("a 429 reads as limited, including while collection is paused", async () => {
+	enable("ab12"); enable("cd34");
+	await reader.sync(0);
+	limited = true;
+	assert.deepEqual(await reader.friends("ab12"), { status: "limited" });
+	assert.deepEqual(await reader.status("ab12"), { participating: false, friends: "limited" });
+	assert.deepEqual(await reader.friends("ef56"), { status: "limited" });
+	limited = false;
+	assert.deepEqual(await reader.friends("ef56"), { status: "limited" }, "Not disabled while paused");
+	students.get("cd34").token = "changed";
+	assert.deepEqual(await reader.friends("cd34"), { status: "limited" });
+	assert.equal((await rows()).length, 2);
+	assert.equal((await reader.friends("ab12")).status, "available");
+	await db.query("UPDATE tether_sync SET lease_until='-infinity',checked='-infinity'");
+	assert.deepEqual(await reader.friends("ef56"), { status: "disabled" });
+});
+
 test("a wrong API key or an outage is an error, never a disabled choice", async () => {
 	await assert.rejects(createReader(db, origin, "wrong").friends("ab12"));
 	await assert.rejects(createReader(db, "http://127.0.0.1:1", key).status("ab12"));

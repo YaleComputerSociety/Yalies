@@ -324,6 +324,32 @@ test("profile submissions and admin review stay separate", async t => {
       assert.equal((await profile.json()).show_yalemoji, false);
     });
 
+    await t.test("the Tether popup knows who connected and keeps the first Not Now", async () => {
+      const tether = async () => (await (await fetch(base + "/profile/me/full")).json()).profile.tether;
+      const declinedAt = async () => (await UserProfile.findByPk("me1")).tether_declined_at;
+      assert.equal(await tether(), undefined, "Tether is off");
+      Object.assign(process.env, { TETHER_ENABLED: "true", TETHER_API_KEY: "fixture" });
+      try {
+        assert.equal(await tether(), undefined, "The token table is missing");
+        await sql.query("CREATE TABLE tether_token (netid text PRIMARY KEY, delivery bigint NOT NULL, token text NOT NULL)");
+        assert.deepEqual(await tether(), { connected: false, declined: false });
+        assert.equal((await send("/profile/me/tether-declined", "PUT", {})).status, 204);
+        assert.deepEqual(await tether(), { connected: false, declined: true });
+        const first = await declinedAt();
+        assert.ok(Math.abs(Date.now() - first) < 60000);
+        assert.equal((await send("/profile/me/tether-declined", "PUT", {})).status, 204);
+        assert.equal((await send("/profile/me", "PUT", { show_yalemoji: false })).status, 200);
+        assert.deepEqual(await declinedAt(), first);
+        await sql.query("INSERT INTO tether_token VALUES ('me1', 1, 'fixture')");
+        assert.deepEqual(await tether(), { connected: true, declined: true });
+        const shared = await (await fetch(base + "/profile/me1")).json();
+        assert.equal("tether" in shared || "tether_declined_at" in shared, false);
+      } finally {
+        delete process.env.TETHER_ENABLED;
+        delete process.env.TETHER_API_KEY;
+      }
+    });
+
     await t.test("a missing roster cycle does not lose overrides", async () => {
       await sync([roster[1]]);
       assert.equal(await owner(), null);
