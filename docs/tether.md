@@ -42,22 +42,26 @@ Set up Tether and Manage connections both open the bare management origin
 all choices there. Yalies sends no requested scopes, destination or student ID.
 There is no per-app consent transaction, consumer callback or local permission store.
 
-**Pending upstream dependency.** The reviewed [initial SDK](https://github.com/YaleComputerSociety/tether/blob/aryan/initial-tether/sdk/client.ts)
-and [API](https://github.com/YaleComputerSociety/tether/blob/aryan/initial-tether/src/api.ts)
-still require a user credential from an individual app authorization. The default
-branch has no replacement SDK. Do not use the old flow or issue credentials from
-a Yalies login. Until Tether publishes automatic backend access, the API supplies
-no reader. Private reads fail closed with 503 while identity and configured
-provider routes operate independently.
+`apps/api/src/helpers/tether/reader.ts` collects one token per approving student with
+`TETHER_API_KEY` (Secret Manager `tether-yalies-api-key`). Tether has no lookup by
+NetID, so the API reads its `/connections` delivery stream every 30 seconds, and
+right away when a student without a token opens `/connections` or searches friends.
 
-When the updated SDK lands, implement `TetherReader` in
-`apps/api/src/helpers/tether/client.ts` and pass the server-only instance as
-the fourth argument to `mountTether` in `webServer.ts`. This interface describes
-local results only. Follow the published credential contract, keep secrets in
-backend secret management and use authenticated encryption bound to the owner
-if persistent credentials are needed. Do not cache permission decisions.
-Map endpoint denials and revocation separately from outages. One disabled
-endpoint must not invalidate unrelated access.
+- `tether_sync` holds the cursor and a lease, so one instance redeems at a time.
+  The cursor advances only after a whole page is stored.
+- `tether_token` holds tokens encrypted with a key derived from `TETHER_API_KEY` and
+  bound to the NetID. A rejected token is replaced from its own delivery, or removed.
+- Tether allows 120 requests a minute for all of Yalies. A 429 pauses collection for a minute.
+- Tether must list `coursetable/friends` in `COURSETABLE_SCOPES`. Students who saved
+  before it was listed have no delivery and must save their choices again.
+- After replacing the API key, restoring Tether's database, or switching an endpoint
+  off and on, collect everything again:
+  ```sql
+  UPDATE tether_sync SET cursor = 0;
+  ```
+
+Without `TETHER_API_KEY`, or before the token migration, private reads return 503 while
+identity and provider routes keep working.
 
 - `GET /v3/tether/status` returns verified participation and friends availability
   only when the SDK supplies that metadata. Settings never fetch private records
@@ -101,12 +105,13 @@ directory API key fallback exists.
 
 ## Deployment
 
-1. Apply the additive migration from the repository root against the intended
+1. Apply the additive migrations from the repository root against the intended
    database with a migration role. The API needs read/write access to
-   `tether_login` and `tether_code`. Workers sweep expired entries every five
-   minutes. The migration is additive and does not drop existing data.
+   `tether_login`, `tether_code`, `tether_token` and `tether_sync`. Workers sweep expired entries every five
+   minutes. The migrations do not drop existing data.
    ```sh
    psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/migrations/20261230_tether.sql
+   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f apps/api/migrations/20261231_tether_tokens.sql
    ```
 2. Generate independent secrets of at least 32 random bytes for `SESSION_SECRET`
    and `YALIES_TETHER_CLIENT_SECRET`. Supply them through backend secret management.
