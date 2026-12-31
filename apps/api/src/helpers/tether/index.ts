@@ -7,6 +7,7 @@ import type { TetherReader } from "./client.js";
 import { consumer } from "./consumer.js";
 import { identity } from "./identity.js";
 import { provider } from "./provider.js";
+import { createReader } from "./reader.js";
 
 export function mountTether(app: express.Express, db: Sequelize, session: RequestHandler[], reader?: TetherReader) {
 	const paths = ["/v3/tether", "/api/tether"];
@@ -33,6 +34,11 @@ export function mountTether(app: express.Express, db: Sequelize, session: Reques
 			if(req.headers.origin && req.headers.origin !== config.frontend) return res.sendStatus(403);
 			next();
 		}, cors({ origin: config.frontend, credentials: true }));
+		if(!reader && process.env.TETHER_API_KEY) {
+			const live = createReader(db, config.origin, process.env.TETHER_API_KEY);
+			reader = live;
+			setInterval(() => live.sync(25).catch(error => console.warn("Tether sync failed:", error.message)), 30000).unref();
+		}
 		app.use("/v3/tether", consumer(session, reader));
 		const cleanup = async () => {
 			try {
