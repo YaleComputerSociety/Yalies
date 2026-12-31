@@ -4,9 +4,8 @@ Tether manages one set of product and endpoint choices per student. It checks
 both products, the requested source endpoint and the developer registry for each
 interaction. Only identity is privileged. Signing in through Yalies does not
 enable Yalies as a participant. The API integration defaults to off.
-The code lives in `apps/api/src/helpers/tether/`. The account menu links to
-`/connections`. The CourseTable logo comes from the
-[y/cs product assets](https://github.com/YaleComputerSociety/website/blob/main/src/assets/products/logos/coursetable.png).
+The code lives in `apps/api/src/helpers/tether/`. `/connections`
+shows the current status. No menu links to it.
 
 ## Identity handoff
 
@@ -35,9 +34,24 @@ initiating browser, expire them and consume state once on both success and denia
 4. Establish a separate host-only Tether session. Use a clean redirect immediately.
    No identity consent screen or OIDC registration is involved.
 
+## Connections popup
+
+`TetherInvitation` opens a second after a page loads for a student who has neither
+connected nor chosen Not Now. It waits for all nine icons and never opens without them.
+
+- Connected means `tether_token` has a row for the student. `/v3/profile/me/full` returns
+  this, so page loads do not use Tether's rate limit. It is left out when Tether is off.
+- Not Now saves the first time it was pressed in `user_profile.tether_declined_at`, through
+  `PUT /v3/profile/me/tether-declined`. The popup then stays closed until a friend search fails.
+- Approve connections hides the popup in that browser for an hour while the token arrives.
+  A failed friend search waits only two minutes, then opens it again.
+- A failed friend search opens it, unless the failure is a rate limit, or an outage for a connected student.
+
+The API adds the column at startup. Only the owner's full profile returns these fields.
+
 ## Universal management and private reads
 
-Set up Tether and Manage connections both open the bare management origin
+Set up connections and Manage connections both open the bare management origin
 (`NEXT_PUBLIC_TETHER_URL`, default `https://tether.yalies.io`). Students make
 all choices there. Yalies sends no requested scopes, destination or student ID.
 There is no per-app consent transaction, consumer callback or local permission store.
@@ -52,6 +66,8 @@ right away when a student without a token opens `/connections` or searches frien
 - `tether_token` holds tokens encrypted with a key derived from `TETHER_API_KEY` and
   bound to the NetID. A rejected token is replaced from its own delivery, or removed.
 - Tether allows 120 requests a minute for all of Yalies. A 429 pauses collection for a minute.
+  Friend searches then return 429, never 403, and the site says to try again in a minute.
+  It does not open the popup or show earlier results, which could outlive a student's choice.
 - Tether must list `coursetable/friends` in `COURSETABLE_SCOPES`. Students who saved
   before it was listed have no delivery and must save their choices again.
 - After replacing the API key, restoring Tether's database, or switching an endpoint
@@ -68,7 +84,7 @@ identity and provider routes keep working.
   just to infer status. The management link works independently of the SDK.
 - `POST /v3/tether/friends` accepts ordinary JSON directory filters and pagination.
   The server derives the owner from the authenticated session. Disabled or
-  revoked access returns 403. Outages return 503 without stale results.
+  revoked access returns 403. Rate limits return 429. Outages return 503 without stale results.
   The service skips friends whose names CourseTable withheld and intersects the
   remaining NetIDs with the masked directory view before matching and pagination.
   Searches bypass history, discovery logging, bulk list matching, prefetch and

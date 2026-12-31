@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 import { US_STATES } from "yalies-shared";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faHouse, faCakeCandles, faGraduationCap, faBookmark, faUsers, faIdCard, faEnvelope } from "@fortawesome/free-solid-svg-icons";
+import CourseTableIcon, { COURSETABLE_COLOR } from "./CourseTableIcon";
 import MajorIcon, { majorColor } from "./MajorIcon";
 import { usePopoverPosition } from "@/hooks/usePopoverPosition";
 import styles from "./directorycomposer.module.scss";
@@ -27,7 +28,7 @@ const colors: Record<string, string> = {
 const accents: Partial<Record<Annotation["field"], string>> = {
 	city: "var(--major-green)", city_state: "var(--major-green)",
 	address_state: "var(--major-green)", address_country: "var(--major-green)",
-	birth_date: "var(--major-brain)", year: "var(--major-gold)",
+	birth_date: "var(--major-brain)", year: "var(--major-gold)", friends: COURSETABLE_COLOR,
 };
 function accent({ field, value }: Annotation) {
 	if(field === "major") return majorColor(value);
@@ -93,10 +94,11 @@ function FilterIcon({ mark }: { mark: Annotation }) {
 		</svg>;
 	}
 	if(mark.field === "has_yalemoji") return <i aria-hidden="true" className={styles.yalemoji} />;
+	if(mark.field === "friends") return <CourseTableIcon />;
 	if(mark.field === "major") return <MajorIcon major={mark.value} />;
 	if(mark.field === "college") return <img alt="" src={COLLEGE_SHIELDS[COLLEGE_ABBREVIATIONS[mark.value]]} />;
 	const icon = { city: faHouse, city_state: faHouse, address_state: faHouse, address_country: faHouse, year: faGraduationCap,
-		birth_date: faCakeCandles, is_saved: faBookmark, suggested: faUsers, friends: faUsers,
+		birth_date: faCakeCandles, is_saved: faBookmark, suggested: faUsers,
 		netid: faIdCard, upi: faIdCard, email: faEnvelope }[mark.field];
 	return <FontAwesomeIcon icon={icon} />;
 }

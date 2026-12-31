@@ -39,6 +39,8 @@ export default function PeopleGrid({
 	hasReachedEnd,
 	isSearching,
 	sectionTitle,
+	sectionIcon = <FontAwesomeIcon icon={faUsers} />,
+	sectionColor,
 	showSavedNotes = false,
 	currentListId,
 	paginationLength,
@@ -50,6 +52,8 @@ export default function PeopleGrid({
 	hasReachedEnd: boolean;
 	isSearching?: boolean;
 	sectionTitle?: string;
+	sectionIcon?: React.ReactNode;
+	sectionColor?: string;
 	showSavedNotes?: boolean;
 	currentListId?: number;
 	paginationLength?: number;
@@ -168,8 +172,8 @@ export default function PeopleGrid({
 				loader={<LoadingIcon />}
 			>
 				{sectionTitle && (
-					<div className={styles.section_header}>
-						<FontAwesomeIcon icon={faUsers} />
+					<div className={styles.section_header} style={{ color: sectionColor }}>
+						{sectionIcon}
 						{sectionTitle}
 					</div>
 				)}

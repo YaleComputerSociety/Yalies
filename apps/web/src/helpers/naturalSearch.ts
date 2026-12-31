@@ -576,7 +576,7 @@ export function naturalSearch(input: string, now = new Date()) {
 				tag = { field: "city_state", value: city };
 			} else if(/^(?:(?:people|students|yalies|someone) )?(?:i )?(?:might|may|would|could) know$|^people like me$|^suggestions$/.test(phrase)) {
 				tag = { field: "suggested", value: "true" };
-			} else if(/^(?:my )?(?:coursetable )?friends$/.test(phrase)) {
+			} else if(/^(?:my )?(?:(?:course ?table )?friends(?: (?:on|from|in) course ?table)?|course ?table)$/.test(phrase)) {
 				tag = { field: "friends", value: "true" };
 			} else if(/^yale[ -]?mojis?$/.test(phrase)) {
 				tag = { field: "has_yalemoji", value: "true" };

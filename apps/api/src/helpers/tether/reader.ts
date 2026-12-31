@@ -53,6 +53,11 @@ export function createReader(db: Sequelize, origin: string, apiKey: string): Tet
 		}
 		return true;
 	}
+	// Collection stops for a minute after a 429, so a missing token says nothing about the student's choice.
+	async function paused() {
+		const rows = await db.query("SELECT 1 FROM tether_sync WHERE lease IS NULL AND lease_until>now()", { type: QueryTypes.SELECT });
+		return rows.length > 0;
+	}
 	async function page(after: number) {
 		const result = await call<{ codes: Delivery[]; next: number }>("POST", "/connections", undefined, { after });
 		if(!Array.isArray(result?.codes) || !Number.isSafeInteger(result.next) || result.next < after) throw new Error("Invalid Tether delivery page");
@@ -78,11 +83,13 @@ export function createReader(db: Sequelize, origin: string, apiKey: string): Tet
 
 	async function connect(owner: string) {
 		// Someone else may have just checked. Wait briefly so a student returning from Tether is not missed.
-		if(!await sync(3)) {
+		if(!await sync(3) && !await paused()) {
 			await new Promise(resolve => setTimeout(resolve, 3200));
 			await sync(3);
 		}
-		return saved(owner);
+		const row = await saved(owner);
+		if(!row && await paused()) throw new TetherError(429, "PAUSED");
+		return row;
 	}
 	async function replace(owner: string, old: Saved) {
 		const current = await saved(owner);
@@ -95,13 +102,13 @@ export function createReader(db: Sequelize, origin: string, apiKey: string): Tet
 				found = true;
 			} else await db.query("DELETE FROM tether_token WHERE netid=$1 AND delivery=$2", { bind: [owner, old.delivery] });
 		});
-		if(!ran) throw new Error("Tether token refresh is busy");
+		if(!ran) throw await paused() ? new TetherError(429, "PAUSED") : new Error("Tether token refresh is busy");
 		// A student who reconnected has a newer delivery.
 		if(!found) await sync(0);
 		return saved(owner);
 	}
 
-	async function read<T>(owner: string, method: "GET" | "POST", path: string): Promise<ReadResult<T>> {
+	async function attempt<T>(owner: string, method: "GET" | "POST", path: string): Promise<ReadResult<T>> {
 		let row = await saved(owner) ?? await connect(owner);
 		if(!row) return { status: "disabled" };
 		for(let retried = false; ; retried = true) {
@@ -115,6 +122,14 @@ export function createReader(db: Sequelize, origin: string, apiKey: string): Tet
 				row = await replace(owner, row);
 				if(!row) return { status: "revoked" };
 			}
+		}
+	}
+	async function read<T>(owner: string, method: "GET" | "POST", path: string): Promise<ReadResult<T>> {
+		try {
+			return await attempt<T>(owner, method, path);
+		} catch(error) {
+			if(error instanceof TetherError && error.status === 429) return { status: "limited" };
+			throw error;
 		}
 	}
 

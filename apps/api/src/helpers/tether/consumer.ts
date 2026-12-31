@@ -34,6 +34,7 @@ export function consumer(session: express.RequestHandler[], reader?: TetherReade
 	router.post("/friends", ...authenticated, express.json({ limit: "16kb" }), asyncRoute(async (req: express.Request, res) => {
 		if(!req.is("application/json")) return res.sendStatus(400);
 		const result = await friendsFor(reader, req.netid);
+		if(result.status === "limited") return res.set("Retry-After", "60").status(429).json({ error: "limited" });
 		if(result.status !== "available") {
 			return res.status(result.status === "unavailable" ? 503 : 403).json({ error: result.status });
 		}

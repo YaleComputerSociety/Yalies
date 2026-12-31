@@ -1,0 +1,244 @@
+@use "../shared.scss";
+
+$ease: cubic-bezier(0.32, 0.72, 0, 1);
+
+.dialog {
+	--glass: rgb(246 246 248 / 78%);
+	--edge: rgb(255 255 255 / 60%);
+	--dim: rgb(0 12 30 / 22%);
+	--icon: 76px;
+	--row: 118px;
+	box-sizing: border-box;
+	width: min(548px, calc(100% - 48px));
+	max-width: none;
+	max-height: none;
+	margin: auto;
+	padding: 0;
+	border: 0;
+	border-radius: 18px;
+	outline: 0;
+	overflow: visible;
+	color: shared.$foreground-color;
+	// Keep the blur on the dialog itself. Otherwise iOS Safari paints its toolbar
+	// with the color of whichever button passes the screen edge as the sheet rises.
+	background: var(--glass);
+	-webkit-backdrop-filter: blur(24px) saturate(160%);
+	backdrop-filter: blur(24px) saturate(160%);
+	box-shadow: inset 0 0 0 1px var(--edge), 0 24px 70px rgb(0 15 35 / 28%), 0 2px 10px rgb(0 15 35 / 14%);
+	animation: rise 620ms $ease backwards;
+
+	&::backdrop {
+		// Also covers the page visible under translucent browser toolbars.
+		inset: -200px 0;
+		background: var(--dim);
+		animation: fade 560ms ease both;
+	}
+
+	&[data-closing] {
+		pointer-events: none;
+		animation: sink 680ms cubic-bezier(0.5, 0, 0.75, 0.4) both;
+		&::backdrop { animation: fade-out 680ms ease both; }
+	}
+
+	:global(:root[data-theme="dark"]) & {
+		--glass: rgb(31 36 43 / 68%);
+		--edge: rgb(255 255 255 / 12%);
+		--dim: rgb(0 0 0 / 34%);
+	}
+
+	// A sheet attached to the bottom edge, so its lower corners never show.
+	@include shared.responsive() {
+		--icon: 58px;
+		--row: 80px;
+		width: 100%;
+		// Continues below the screen edge, under the toolbar and during the nudge.
+		margin: auto 0 -100px;
+		padding-bottom: 100px;
+		// Glass on top, turning solid by the screen edge to meet the browser toolbar.
+		background: linear-gradient(var(--glass) calc((100% - 100px) / 2), shared.$background-color calc(100% - 108px));
+		box-shadow: inset 0 1px 0 var(--edge), 0 -8px 50px rgb(0 15 35 / 22%);
+		border-radius: 24px 24px 0 0;
+	}
+}
+
+.content {
+	position: relative;
+	box-sizing: border-box;
+	max-height: calc(100dvh - 32px);
+	overflow: hidden auto;
+	overscroll-behavior: contain;
+	border-radius: inherit;
+	padding: 46px 0 22px;
+	text-align: center;
+
+	h2 {
+		max-width: 440px;
+		margin: 34px auto 20px;
+		padding: 0 24px;
+		font-size: 40px;
+		font-weight: 700;
+		line-height: 1.35;
+		letter-spacing: -0.02em;
+		text-wrap: balance;
+	}
+
+	p {
+		max-width: 470px;
+		margin: 0 auto;
+		padding: 0 24px;
+		font-size: 19px;
+		line-height: 1.55;
+		text-wrap: pretty;
+	}
+
+	@include shared.responsive() {
+		padding: 44px 0 calc(20px + env(safe-area-inset-bottom));
+		h2 { max-width: 340px; margin: 30px auto 14px; font-size: 30px; line-height: 1.4; }
+		p { max-width: 400px; padding: 0 20px; font-size: 16px; line-height: 1.5; }
+	}
+}
+
+// The text and buttons slide away for a spinner. Its area keeps their height.
+.details { position: relative; }
+
+.pitch {
+	transition: transform 420ms $ease, opacity 260ms ease, visibility 0s 420ms;
+
+	&[data-leaving] { transform: translateX(-36%); opacity: 0; visibility: hidden; }
+	&:not([data-leaving]) { transition-delay: 0s; }
+}
+
+.loading {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-content: center;
+	justify-items: center;
+	gap: 18px;
+	animation: arrive 420ms $ease both;
+
+	span {
+		width: 38px;
+		height: 38px;
+		border: 4px solid rgb(47 114 217 / 20%);
+		border-top-color: #2f72d9;
+		border-radius: 50%;
+		animation: spin 1300ms linear infinite;
+	}
+
+	p { font-size: 17px; font-weight: 500; }
+}
+
+// One closed loop drawn as two rows. Icons leave on the left of the top row and
+// return from the left on the bottom row, then do the same on the right.
+.belt {
+	position: relative;
+	height: calc(var(--row) + var(--icon));
+	overflow: hidden;
+	container-type: inline-size;
+}
+
+.icon {
+	--time: 44s;
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: var(--icon);
+	height: var(--icon);
+	will-change: transform;
+	animation: loop var(--time) linear infinite;
+	animation-delay: calc(var(--slot) * var(--time) * -1);
+
+	img, svg {
+		display: block;
+		width: 100%;
+		height: 100%;
+		object-fit: contain;
+		user-select: none;
+	}
+
+	.avatar {
+		border-radius: 22%;
+		background: #cfe5fb center / cover;
+	}
+
+	.mark { stroke: #216ab7; }
+	.eyes { stroke: #000; }
+
+	:global(:root[data-theme="dark"]) & {
+		[data-dark="lift"] { filter: brightness(1.35); }
+		[data-dark="bright"] { filter: brightness(2); }
+		.mark { stroke: #4b9cf0; }
+		.eyes { stroke: #fff; }
+	}
+
+	@include shared.responsive() { --time: 34s; }
+}
+
+.actions {
+	display: flex;
+	gap: 6px;
+	margin-top: 40px;
+	padding: 0 24px;
+
+	button {
+		min-height: 46px;
+		padding: 10px 16px;
+		border: 0;
+		border-radius: 8px;
+		color: #fff;
+		font: inherit;
+		font-size: 16px;
+		font-weight: 600;
+		cursor: pointer;
+		transition: background-color 0.15s ease, transform 0.15s ease;
+
+		&:active { transform: scale(0.985); }
+		&:focus-visible { outline: 2px solid shared.$accent-color; outline-offset: 2px; }
+		&:disabled { opacity: 0.7; cursor: wait; }
+	}
+
+	.later {
+		flex: 0 0 30%;
+		background: #757575;
+		&:hover:not(:disabled) { background: #686868; }
+	}
+
+	.approve {
+		flex: 1;
+		background: #2f72d9;
+		&:hover:not(:disabled) { background: #2563c4; }
+	}
+
+	@include shared.responsive() {
+		flex-direction: column-reverse;
+		gap: 8px;
+		margin-top: 26px;
+		padding: 0 20px;
+		.later, .approve { flex: none; }
+	}
+}
+
+@keyframes loop {
+	0% { transform: translate(100cqw, 0); }
+	50% { transform: translate(calc(var(--icon) * -1), 0); }
+	// The row change happens while the icon is fully outside the popup.
+	50.001% { transform: translate(calc(var(--icon) * -1), var(--row)); }
+	100% { transform: translate(100cqw, var(--row)); }
+}
+
+@keyframes arrive { from { transform: translateX(36%); opacity: 0; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes rise { from { transform: translateY(100dvh); } to { transform: none; } }
+@keyframes sink { from { transform: none; } to { transform: translateY(100dvh); } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+	.icon { animation-play-state: paused; }
+	.pitch[data-leaving] { transform: none; }
+	.loading { animation-name: fade; }
+	// Keep a fade, since the popup unmounts when its closing animation ends.
+	.dialog { animation: fade 200ms ease backwards; }
+	.dialog[data-closing] { animation: fade-out 200ms ease both; }
+}
+@keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }

@@ -19,6 +19,7 @@ import DataChangeRequestModel from "../models/DataChangeRequestModel.js";
 import { detectFace, compareFaces, shouldRunFacecheck } from "../facecheck.js";
 import { getYaleMojiAvatar, getYaleMojiPortraits } from "../yalemojiAvatar.js";
 import { asyncRoute } from "../loadControl.js";
+import { declineTether, isTetherConnected } from "../tether/invitation.js";
 
 const GCS_BUCKET_NAME = "yalies-photos";
 // On Cloud Run we authenticate via the attached runtime service account
@@ -141,6 +142,11 @@ export default class UserProfileRouter {
 		}));
 		router.get("/me", CAS.requireAuthenticationSessionOnly, this.getMyProfile);
 		router.put("/me", CAS.requireAuthenticationSessionOnly, this.updateMyProfile);
+		// PUT makes browsers check the origin first, unlike a plain POST.
+		router.put("/me/tether-declined", CAS.requireAuthenticationSessionOnly, asyncRoute(async (req: Request, res) => {
+			await declineTether(UserProfileModel.sequelize!, req.netid);
+			res.sendStatus(204);
+		}));
 		router.post("/me/photo", CAS.requireAuthenticationSessionOnly, uploadPhotoMiddleware, this.uploadPhoto);
 		router.get("/me/photo/download", CAS.requireAuthenticationSessionOnly, this.downloadMyPhoto);
 		router.post("/me/change-request", CAS.requireAuthenticationSessionOnly, this.submitChangeRequest);
@@ -223,7 +229,7 @@ export default class UserProfileRouter {
 	getMyFullProfile = async (req: Request, res: Response) => {
 		res.set("Cache-Control", "no-store");
 		try {
-			const [profile, person, visibility, pendingRequests] = await Promise.all([
+			const [profile, person, visibility, pendingRequests, connected] = await Promise.all([
 				UserProfileModel.findByPk(req.netid),
 				PersonModel.findOne({ where: { netid: req.netid } }),
 				getVisibility(req.netid),
@@ -231,13 +237,15 @@ export default class UserProfileRouter {
 					where: { requester_netid: req.netid, status: "pending" },
 					order: [["created_at", "DESC"]],
 				}),
+				isTetherConnected(UserProfileModel.sequelize!, req.netid),
 			]);
 			const pendingPhotoRequest = pendingRequests.find((request) => {
 				const image = request.requested_changes?.image;
 				return typeof image === "string" && bucketObjectFromUrl(image)?.startsWith(PENDING_PHOTO_PREFIX);
 			});
 			return res.status(200).json({
-				profile: { ...(profile?.toSanitizedObject() ?? { netid: req.netid }), directory_visibility: visibility },
+				profile: { ...(profile?.toSanitizedObject() ?? { netid: req.netid }), directory_visibility: visibility,
+					...connected !== undefined && { tether: { connected, declined: !!profile?.tether_declined_at } } },
 				person: person ? person.toSanitizedObject() : null,
 				photo_request: pendingPhotoRequest ? {
 					id: pendingPhotoRequest.id,

@@ -135,7 +135,8 @@ export default class DB {
 				ALTER TABLE user_profile
 				ADD COLUMN IF NOT EXISTS description TEXT,
 				ADD COLUMN IF NOT EXISTS interests TEXT[],
-				ADD COLUMN IF NOT EXISTS show_yalemoji BOOLEAN NOT NULL DEFAULT TRUE;
+				ADD COLUMN IF NOT EXISTS show_yalemoji BOOLEAN NOT NULL DEFAULT TRUE,
+				ADD COLUMN IF NOT EXISTS tether_declined_at TIMESTAMPTZ;
 			`);
 			await this.#sql.query(`
 				ALTER TABLE person
